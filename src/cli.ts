@@ -10,7 +10,7 @@
 import { Command, Option } from "commander";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { dirname, extname, join, basename } from "node:path";
+import { dirname, extname, join, basename, resolve } from "node:path";
 import { transcribe, preflight, estimateRun } from "./core/pipeline.js";
 import { PRO_TRANSCRIBE_MODEL } from "./core/models.js";
 import type { DoneEvent, PlanEvent } from "./core/progress.js";
@@ -44,7 +44,13 @@ import {
   type BatchEntry,
 } from "./utils/ui.js";
 import { maybeFirstRunCheck } from "./commands/first-run.js";
-import type { SpeakerInfo, TranscriptResult } from "./core/types.js";
+import {
+  isUnnamed,
+  nameUnnamedSpeakers,
+  terminalAsker,
+  type NamingTarget,
+} from "./commands/label.js";
+import type { TranscriptResult } from "./core/types.js";
 
 let packageVersion = "0.0.0";
 try {
@@ -92,6 +98,7 @@ interface TranscribeCliOpts {
   llmLog: boolean;
   logLevel: string;
   notify: boolean;
+  interactive: boolean;
 }
 
 /** A file this call transcribed, with what came of it. */
@@ -100,8 +107,6 @@ interface Transcribed {
   result: TranscriptResult;
 }
 
-const isGeneric = (sp: SpeakerInfo) => !sp.name || /^Speaker [A-Z]$/.test(sp.name);
-
 /** Contextual next-step suggestions based on how THIS call actually went. */
 function buildTips(
   runs: Transcribed[],
@@ -109,10 +114,10 @@ function buildTips(
   plan: PlanEvent | undefined,
 ): string[] {
   const tips: string[] = [];
-  const unnamed = runs.filter((r) => r.result.speakers.some(isGeneric));
+  const unnamed = runs.filter((r) => r.result.speakers.some(isUnnamed));
   if (unnamed.length > 0 && !opts.speakers) {
     const first = unnamed[0]!;
-    const generic = first.result.speakers.filter(isGeneric);
+    const generic = first.result.speakers.filter(isUnnamed);
     const retcon = `offmute-v2 rename "${first.input}" "${generic[0]!.id}=Name"`;
     tips.push(
       runs.length === 1
@@ -229,6 +234,54 @@ function pipelineOptions(
   };
 }
 
+/** Whether to ask who the voices offmute couldn't name are: someone is at the keyboard, the
+ * run names speakers (level 3, the default), and --no-interactive wasn't given. */
+function canAsk(opts: TranscribeCliOpts): boolean {
+  const level = opts.speakers ? 3 : parseInt(opts.level, 10);
+  return (
+    opts.interactive &&
+    level >= 3 &&
+    process.stdin.isTTY === true &&
+    process.stdout.isTTY === true
+  );
+}
+
+/** Voices in `runs` offmute couldn't name, when it will ask about them. */
+function voicesToName(runs: Transcribed[], opts: TranscribeCliOpts): number {
+  if (!canAsk(opts)) return 0;
+  return runs.reduce((n, r) => n + r.result.speakers.filter(isUnnamed).length, 0);
+}
+
+/** Ask who the voices offmute couldn't name are, and rewrite each file's transcript with the
+ * answers, as `offmute-v2 rename` would. Asked once every file has run, so a batch never
+ * stops halfway to wait for someone. */
+async function askForNames(
+  runs: Transcribed[],
+  opts: TranscribeCliOpts,
+  many: boolean,
+): Promise<void> {
+  const targets: NamingTarget[] = runs.map(({ input, result }) => {
+    const o = pipelineOptions(input, opts, many);
+    const placed = new Set(result.speakers.map((sp) => sp.name));
+    return {
+      label: basename(input),
+      result,
+      outDir: o.outputDir ?? dirname(resolve(input)),
+      base: basename(input, extname(input)),
+      jsonPath: join(o.intermediatesDir ?? deriveIntermediatesDir(input), "result.json"),
+      unplaced: (o.knownSpeakers ?? []).filter((name) => !placed.has(name)),
+      formats: o.formats ?? ["md"],
+      mdStyle: o.mdStyle,
+    };
+  });
+  const io = terminalAsker();
+  try {
+    await nameUnnamedSpeakers(targets, io);
+  } finally {
+    io.close();
+  }
+}
+
 interface FileRun extends Transcribed {
   plan?: PlanEvent;
   done?: DoneEvent;
@@ -289,23 +342,26 @@ async function runOne(
   if (pretty) maybeFirstRunCheck(packageVersion);
   const t0 = Date.now();
   const run = await runFile(pipelineOptions(file, opts, false));
+  finishUi();
+  const toName = voicesToName([run], opts);
+  // A run long enough to walk away from earns a ping when it's back, before any question
+  // waits for an answer.
+  if (opts.notify && Date.now() - t0 > 120_000) {
+    const cost =
+      run.done?.costUsd !== undefined ? ` · ~$${run.done.costUsd.toFixed(2)}` : "";
+    notify(
+      "offmute-v2",
+      `${basename(file)} transcribed — ${run.result.segments.length} segments${cost}${toName > 0 ? ` · ${plural(toName, "voice")} to name` : ""}`,
+    );
+  }
+  if (toName > 0) await askForNames([run], opts, false);
   if (pretty) {
-    finishUi();
     outputsBlock(run.done?.outputs ?? [], resultLine(run));
     tipsBlock(buildTips([run], opts, run.plan));
     starFooter();
     process.stdout.write("\n");
   } else {
     console.log(`Done. ${run.result.segments.length} segments.`);
-  }
-  // A run long enough to walk away from earns a ping when it's back.
-  if (opts.notify && Date.now() - t0 > 120_000) {
-    const cost =
-      run.done?.costUsd !== undefined ? ` · ~$${run.done.costUsd.toFixed(2)}` : "";
-    notify(
-      "offmute-v2",
-      `${basename(file)} transcribed — ${run.result.segments.length} segments${cost}`,
-    );
   }
 }
 
@@ -394,6 +450,14 @@ async function runMany(
 
   const failed = entries.filter((e) => e.error);
   const totals = `${formatDuration(Math.round(transcribedSec))} of audio · ~$${spentUsd.toFixed(2)} · ${formatDuration(Math.round((Date.now() - t0) / 1000))}`;
+  const toName = voicesToName(transcribed, opts);
+  if (opts.notify && Date.now() - t0 > 120_000) {
+    notify(
+      "offmute-v2",
+      `${files.length - failed.length} of ${files.length} files transcribed${failed.length > 0 ? `, ${failed.length} failed` : ""} · ~$${spentUsd.toFixed(2)}${toName > 0 ? ` · ${plural(toName, "voice")} to name` : ""}`,
+    );
+  }
+  if (toName > 0) await askForNames(transcribed, opts, true);
   if (pretty) {
     batchSummary(entries, totals);
     if (transcribed.length > 0) tipsBlock(buildTips(transcribed, opts, plan));
@@ -402,12 +466,6 @@ async function runMany(
   } else {
     console.log(
       `\nDone: ${files.length - failed.length} of ${files.length} files transcribed (${totals})${failed.length > 0 ? `; failed: ${failed.map((e) => `${e.name} (${e.error!.split("\n")[0]})`).join(", ")}` : ""}`,
-    );
-  }
-  if (opts.notify && Date.now() - t0 > 120_000) {
-    notify(
-      "offmute-v2",
-      `${files.length - failed.length} of ${files.length} files transcribed${failed.length > 0 ? `, ${failed.length} failed` : ""} · ~$${spentUsd.toFixed(2)}`,
     );
   }
   return failed.length;
@@ -480,6 +538,10 @@ function addTranscribeOptions(cmd: Command): Command {
       "disable per-call LLM logging to <intermediates>/llm-calls.jsonl",
     )
     .option("--no-notify", "skip the OS notification after long runs")
+    .option(
+      "--no-interactive",
+      "don't ask who the voices offmute couldn't name are (it only asks in a terminal)",
+    )
     .option("--log-level <level>", "debug | info | warn | error", "info");
 }
 

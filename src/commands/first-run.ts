@@ -12,6 +12,8 @@ import { DEFAULT_TRANSCRIBE_MODEL, PRO_TRANSCRIBE_MODEL } from "../core/models.j
 
 /** What a version changed for someone upgrading, shown on its first run. */
 const WHATS_NEW: Record<string, string> = {
+  "0.4.0":
+    "asks who the voices it couldn't name are, showing what each one said (Enter keeps the label; --no-interactive turns it off)",
   "0.3.0":
     "several files in one call: offmute-v2 a.mp4 b.m4a, or a folder (offmute-v2 ~/Recordings), one after another",
   "0.2.0": `transcribes with ${DEFAULT_TRANSCRIBE_MODEL} (--pro: ${PRO_TRANSCRIBE_MODEL}), asks providers to keep nothing (--no-zero-storage turns that off), and a stopped run picks up where it left off`,

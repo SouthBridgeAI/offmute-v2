@@ -22,7 +22,8 @@ export interface RenameOptions {
   intermediates?: string;
 }
 
-interface Source {
+/** Where a renamed transcript is saved. */
+export interface RenameTarget {
   result: TranscriptResult;
   /** Where regenerated formats go. */
   outDir: string;
@@ -32,7 +33,13 @@ interface Source {
   jsonPath: string;
 }
 
-function loadSource(path: string, opts: RenameOptions): Source {
+/** A speaker's name before and after renaming. */
+export interface Renamed {
+  from: string;
+  to: string;
+}
+
+function loadSource(path: string, opts: RenameOptions): RenameTarget {
   if (path.endsWith(".json")) {
     return {
       result: JSON.parse(readFileSync(path, "utf-8")) as TranscriptResult,
@@ -77,33 +84,18 @@ function loadSource(path: string, opts: RenameOptions): Source {
   };
 }
 
-export function runRename(path: string, mappings: string[], opts: RenameOptions): void {
-  const { result, outDir, base, jsonPath } = loadSource(path, opts);
-
-  const map = new Map<string, string>();
-  for (const m of mappings) {
-    const eq = m.indexOf("=");
-    if (eq <= 0) {
-      console.error(`✗ bad mapping "${m}" — expected "Old Name=New Name"`);
-      process.exit(1);
-    }
-    map.set(m.slice(0, eq).trim(), m.slice(eq + 1).trim());
-  }
-
-  // Match against id, current display name, or identified name — whatever the user sees.
+/**
+ * Rename speakers in `result`, in place. `map`'s keys are what the person sees: a speaker's
+ * label ("Speaker B") or the name it has now. Returns the keys that matched, and each renamed
+ * speaker's name before and after.
+ */
+export function applyNames(
+  result: TranscriptResult,
+  map: Map<string, string>,
+): { applied: Set<string>; renamed: Renamed[] } {
   const applied = new Set<string>();
-  const renameOf = (s: {
-    speaker?: string;
-    speakerName?: string;
-    id?: string | number;
-    name?: string;
-  }) => {
-    for (const key of [
-      s.speakerName,
-      s.name,
-      s.speaker,
-      typeof s.id === "string" ? s.id : undefined,
-    ]) {
+  const renameOf = (...keys: (string | undefined)[]) => {
+    for (const key of keys) {
       if (key && map.has(key)) {
         applied.add(key);
         return map.get(key)!;
@@ -111,27 +103,31 @@ export function runRename(path: string, mappings: string[], opts: RenameOptions)
     }
     return null;
   };
-
   for (const seg of result.segments) {
-    const to = renameOf(seg);
+    const to = renameOf(seg.speakerName, seg.speaker);
     if (to) seg.speakerName = to;
   }
+  const renamed: Renamed[] = [];
   for (const sp of result.speakers) {
-    const to = renameOf(sp);
-    if (to) sp.name = to;
+    const to = renameOf(sp.name, sp.id);
+    if (!to) continue;
+    renamed.push({ from: sp.name ?? sp.id, to });
+    sp.name = to;
   }
+  return { applied, renamed };
+}
 
-  const missed = [...map.keys()].filter((k) => !applied.has(k));
-  if (missed.length) {
-    const known = [
-      ...new Set(result.speakers.flatMap((s) => [s.id, s.name]).filter(Boolean)),
-    ].join(", ");
-    console.error(
-      `✗ no speaker matched: ${missed.join(", ")}\n  known speakers: ${known}`,
-    );
-    process.exit(1);
-  }
-
+/**
+ * Save a renamed transcript: its JSON; the run's identify cache, so a re-run keeps the names;
+ * `formats` regenerated in `outDir`; and the summary, if there is one, with the old names
+ * replaced. Returns the files written in `outDir`.
+ */
+export function saveRenamed(
+  target: RenameTarget,
+  renamed: Renamed[],
+  opts: { formats: string[]; mdStyle?: "merged" | "turns" },
+): string[] {
+  const { result, outDir, base, jsonPath } = target;
   writeFileSync(jsonPath, JSON.stringify(result, null, 2));
 
   // Keep the identify cache in agreement, or a later re-run (e.g. for another
@@ -151,15 +147,15 @@ export function runRename(path: string, mappings: string[], opts: RenameOptions)
       /* cache patch is best-effort */
     }
   }
-  const formats = opts.formats.split(",").map((f) => f.trim());
   const written: string[] = [];
   const write = (name: string, contents: string) => {
     const p = join(outDir, name);
     writeFileSync(p, contents);
     written.push(p);
   };
+  const { formats, mdStyle } = opts;
   if (formats.includes("md"))
-    write(`${base}.md`, formatMarkdown(result, { title: base, mdStyle: opts.mdStyle }));
+    write(`${base}.md`, formatMarkdown(result, { title: base, mdStyle }));
   if (formats.includes("srt")) write(`${base}.srt`, formatSrt(result, { title: base }));
   if (formats.includes("txt")) write(`${base}.txt`, formatText(result, { title: base }));
   if (formats.includes("html"))
@@ -168,6 +164,58 @@ export function runRename(path: string, mappings: string[], opts: RenameOptions)
     write(`${base}.json`, JSON.stringify(result, null, 2));
   }
 
+  // The summary names speakers in its prose ("**Speaker A** asked …") and costs a model
+  // call to write again, so the old names are replaced in place: in one pass, so swapping
+  // two names doesn't turn both into one, and only as whole words.
+  const summary = join(outDir, `${base}.summary.md`);
+  const changes = new Map(
+    renamed.filter((r) => r.from !== r.to).map((r) => [r.from, r.to]),
+  );
+  if (changes.size > 0 && existsSync(summary)) {
+    const olds = [...changes.keys()]
+      .sort((a, b) => b.length - a.length)
+      .map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    const pattern = new RegExp(
+      `(?<![\\p{L}\\p{N}])(?:${olds.join("|")})(?![\\p{L}\\p{N}])`,
+      "gu",
+    );
+    const before = readFileSync(summary, "utf-8");
+    const after = before.replace(pattern, (old) => changes.get(old) ?? old);
+    if (after !== before) write(`${base}.summary.md`, after);
+  }
+  return written;
+}
+
+export function runRename(path: string, mappings: string[], opts: RenameOptions): void {
+  const target = loadSource(path, opts);
+
+  const map = new Map<string, string>();
+  for (const m of mappings) {
+    const eq = m.indexOf("=");
+    if (eq <= 0) {
+      console.error(`✗ bad mapping "${m}" — expected "Old Name=New Name"`);
+      process.exit(1);
+    }
+    map.set(m.slice(0, eq).trim(), m.slice(eq + 1).trim());
+  }
+
+  // Match against id, current display name, or identified name — whatever the user sees.
+  const { applied, renamed } = applyNames(target.result, map);
+  const missed = [...map.keys()].filter((k) => !applied.has(k));
+  if (missed.length) {
+    const known = [
+      ...new Set(target.result.speakers.flatMap((s) => [s.id, s.name]).filter(Boolean)),
+    ].join(", ");
+    console.error(
+      `✗ no speaker matched: ${missed.join(", ")}\n  known speakers: ${known}`,
+    );
+    process.exit(1);
+  }
+
+  const written = saveRenamed(target, renamed, {
+    formats: opts.formats.split(",").map((f) => f.trim()),
+    mdStyle: opts.mdStyle,
+  });
   console.log(`Renamed ${applied.size} speaker(s).`);
   for (const p of written) console.log(`  → ${p}`);
 }
