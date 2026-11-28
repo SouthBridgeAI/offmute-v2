@@ -2,18 +2,25 @@
 /**
  * offmute-v2 CLI entry point.
  *
- * `offmute-v2 <input> [options]` transcribes (default command); subcommands:
+ * `offmute-v2 <inputs...> [options]` transcribes one or more files, or every media file in a
+ * folder (default command); subcommands:
  *   models — the model matrix and what your keys unlock
  *   doctor — environment + key + API health check
  */
 import { Command, Option } from "commander";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { dirname, join, basename } from "node:path";
-import { transcribe } from "./core/pipeline.js";
+import { dirname, extname, join, basename } from "node:path";
+import { transcribe, preflight, estimateRun } from "./core/pipeline.js";
 import { PRO_TRANSCRIBE_MODEL } from "./core/models.js";
 import type { DoneEvent, PlanEvent } from "./core/progress.js";
-import type { Pass } from "./core/config.js";
+import {
+  deriveIntermediatesDir,
+  type Pass,
+  type PipelineOptions,
+} from "./core/config.js";
+import { probe } from "./audio/ffmpeg.js";
+import { expandInputs, outputClashes } from "./commands/inputs.js";
 import { runModels } from "./commands/models.js";
 import { runDoctor } from "./commands/doctor.js";
 import { runStats } from "./commands/stats.js";
@@ -27,13 +34,17 @@ import {
   finishUi,
   onProgress,
   banner,
+  batchPlan,
+  fileHeader,
+  batchSummary,
   outputsBlock,
   tipsBlock,
   starFooter,
   errorBlock,
+  type BatchEntry,
 } from "./utils/ui.js";
 import { maybeFirstRunCheck } from "./commands/first-run.js";
-import type { TranscriptResult } from "./core/types.js";
+import type { SpeakerInfo, TranscriptResult } from "./core/types.js";
 
 let packageVersion = "0.0.0";
 try {
@@ -83,20 +94,30 @@ interface TranscribeCliOpts {
   notify: boolean;
 }
 
-/** Contextual next-step suggestions based on how THIS run actually went. */
+/** A file this call transcribed, with what came of it. */
+interface Transcribed {
+  input: string;
+  result: TranscriptResult;
+}
+
+const isGeneric = (sp: SpeakerInfo) => !sp.name || /^Speaker [A-Z]$/.test(sp.name);
+
+/** Contextual next-step suggestions based on how THIS call actually went. */
 function buildTips(
-  result: TranscriptResult,
+  runs: Transcribed[],
   opts: TranscribeCliOpts,
-  input: string,
   plan: PlanEvent | undefined,
 ): string[] {
   const tips: string[] = [];
-  const genericSpeakers = result.speakers.filter(
-    (sp) => !sp.name || /^Speaker [A-Z]$/.test(sp.name),
-  );
-  if (genericSpeakers.length > 0 && !opts.speakers) {
+  const unnamed = runs.filter((r) => r.result.speakers.some(isGeneric));
+  if (unnamed.length > 0 && !opts.speakers) {
+    const first = unnamed[0]!;
+    const generic = first.result.speakers.filter(isGeneric);
+    const retcon = `offmute-v2 rename "${first.input}" "${generic[0]!.id}=Name"`;
     tips.push(
-      `${genericSpeakers.length} speaker(s) stayed generic — retcon instantly: offmute-v2 rename "${input}" "${genericSpeakers[0]!.id}=Name", or pass --speakers "Alice,Bob" next time`,
+      runs.length === 1
+        ? `${generic.length} speaker(s) stayed generic — retcon instantly: ${retcon}, or pass --speakers "Alice,Bob" next time`
+        : `${unnamed.length} of ${runs.length} files kept generic speaker names — retcon one instantly: ${retcon}`,
     );
   }
   const unasked = plan?.notAsked ?? [];
@@ -133,31 +154,50 @@ function errorHint(msg: string): string | undefined {
     return "network hiccup — just re-run; everything finished so far is cached";
   if (/Input file not found/.test(msg))
     return "check the path (tab-completion is your friend)";
+  if (/no media files in/.test(msg))
+    return "a folder gives offmute its audio and video files (.mp4, .mov, .m4a, .mp3, .wav…); name other files directly";
+  if (/write over each other's transcript/.test(msg))
+    return "transcribe one of them on its own, or give it another name";
   return undefined;
 }
 
-async function runTranscribe(input: string, opts: TranscribeCliOpts): Promise<void> {
-  const passes = opts.passes?.split(",") as Pass[] | undefined;
+/** The files `paths` name. Anything wrong with them stops the call before anything runs: a
+ * path that isn't there, a folder with no media, or two files that would write the same
+ * transcript. */
+function filesToTranscribe(paths: string[], outputDir: string | undefined): string[] {
+  const { files, missing, empty } = expandInputs(paths);
+  const problems = [
+    ...(missing.length > 0 ? [`Input file not found: ${missing.join(", ")}`] : []),
+    ...empty.map((dir) => `no media files in ${dir}`),
+    ...outputClashes(files, outputDir).map(
+      ([a, b]) =>
+        `${a} and ${b} would write over each other's transcript (both are named ${basename(a, extname(a))})`,
+    ),
+  ];
+  if (problems.length > 0) throw new Error(problems.join("\n  "));
+  return files;
+}
+
+/** The pipeline's options for one file of this call. With several files, `-i` names the
+ * folder their caches go in, one each: a shared cache would make each file throw away the
+ * last one's work, and could hand a video's keyframes to the next file. */
+function pipelineOptions(
+  input: string,
+  opts: TranscribeCliOpts,
+  many: boolean,
+): PipelineOptions {
   let level = parseInt(opts.level, 10) as 1 | 2 | 3;
   // Providing known speakers means the user wants names — implies the identify pass.
   if (opts.speakers && level < 3) level = 3;
-
-  // Pretty renderer: TTY runs only; debug logs and piped output stay plain.
-  const pretty =
-    process.stdout.isTTY === true && opts.progress && opts.logLevel !== "debug";
-  configureUi({ enabled: pretty });
-  banner(packageVersion, basename(input));
-  if (pretty) maybeFirstRunCheck(packageVersion);
-
-  const t0 = Date.now();
-  let plan: PlanEvent | undefined;
-  let done: DoneEvent | undefined;
-  const result = await transcribe({
+  return {
     input,
     outputDir: opts.output, // undefined → defaults to the input file's directory
-    intermediatesDir: opts.intermediates,
+    intermediatesDir:
+      many && opts.intermediates
+        ? deriveIntermediatesDir(input, opts.intermediates)
+        : opts.intermediates,
     instructions: opts.instructions,
-    passes,
+    passes: opts.passes?.split(",") as Pass[] | undefined,
     chunkDurationSec: parseInt(opts.chunkSeconds, 10),
     chunkOverlapSec: parseInt(opts.overlapSeconds, 10),
     concurrency: parseInt(opts.concurrency, 10),
@@ -186,33 +226,191 @@ async function runTranscribe(input: string, opts: TranscribeCliOpts): Promise<vo
     showProgress: opts.progress,
     llmLog: opts.llmLog,
     logLevel: opts.logLevel as "debug" | "info" | "warn" | "error",
-    onProgress: (e) => {
-      if (e.type === "plan") plan = e;
-      if (e.type === "done") done = e;
-      onProgress(e);
-    },
-  });
-  const cost = done?.costUsd !== undefined ? ` · ~$${done.costUsd.toFixed(2)}` : "";
-  if (uiActive()) {
+  };
+}
+
+interface FileRun extends Transcribed {
+  plan?: PlanEvent;
+  done?: DoneEvent;
+}
+
+/** Transcribe one file, drawing its progress and keeping its plan and done events. Events
+ * that arrive after it settles (a failed file's ASR finishing in the background) are
+ * dropped, so they can't land in the next file's display. */
+async function runFile(options: PipelineOptions): Promise<FileRun> {
+  let open = true;
+  let plan: PlanEvent | undefined;
+  let done: DoneEvent | undefined;
+  try {
+    const result = await transcribe({
+      ...options,
+      onProgress: (e) => {
+        if (!open) return;
+        if (e.type === "plan") plan = e;
+        if (e.type === "done") done = e;
+        onProgress(e);
+      },
+    });
+    return { input: options.input, result, plan, done };
+  } finally {
+    open = false;
+  }
+}
+
+/** "3 segments", "1 speaker" */
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** "212 segments · 2 speakers · 15m 38s of audio · ~$0.28 · 1m 15s" */
+function resultLine(run: FileRun): string {
+  const cost =
+    run.done?.costUsd !== undefined ? ` · ~$${run.done.costUsd.toFixed(2)}` : "";
+  const wall = run.done ? ` · ${formatDuration(Math.round(run.done.wallMs / 1000))}` : "";
+  return `${plural(run.result.segments.length, "segment")} · ${plural(run.result.speakers.length, "speaker")} · ${formatDuration(Math.round(run.result.metadata.duration))} of audio${cost}${wall}`;
+}
+
+/** Transcribe everything `paths` names. Returns how many files failed. */
+async function runTranscribe(paths: string[], opts: TranscribeCliOpts): Promise<number> {
+  const files = filesToTranscribe(paths, opts.output);
+  // Pretty renderer: TTY runs only; debug logs and piped output stay plain.
+  const pretty =
+    process.stdout.isTTY === true && opts.progress && opts.logLevel !== "debug";
+  configureUi({ enabled: pretty, many: files.length > 1 });
+  if (files.length > 1) return runMany(files, opts, pretty);
+  await runOne(files[0]!, opts, pretty);
+  return 0;
+}
+
+async function runOne(
+  file: string,
+  opts: TranscribeCliOpts,
+  pretty: boolean,
+): Promise<void> {
+  banner(packageVersion, basename(file));
+  if (pretty) maybeFirstRunCheck(packageVersion);
+  const t0 = Date.now();
+  const run = await runFile(pipelineOptions(file, opts, false));
+  if (pretty) {
     finishUi();
-    const wall = done ? ` · ${formatDuration(Math.round(done.wallMs / 1000))}` : "";
-    outputsBlock(
-      done?.outputs ?? [],
-      `${result.segments.length} segments · ${result.speakers.length} speakers · ${formatDuration(Math.round(result.metadata.duration))} of audio${cost}${wall}`,
-    );
-    tipsBlock(buildTips(result, opts, input, plan));
+    outputsBlock(run.done?.outputs ?? [], resultLine(run));
+    tipsBlock(buildTips([run], opts, run.plan));
     starFooter();
     process.stdout.write("\n");
   } else {
-    console.log(`Done. ${result.segments.length} segments.`);
+    console.log(`Done. ${run.result.segments.length} segments.`);
   }
   // A run long enough to walk away from earns a ping when it's back.
   if (opts.notify && Date.now() - t0 > 120_000) {
+    const cost =
+      run.done?.costUsd !== undefined ? ` · ~$${run.done.costUsd.toFixed(2)}` : "";
     notify(
       "offmute-v2",
-      `${basename(input)} transcribed — ${result.segments.length} segments${cost}`,
+      `${basename(file)} transcribed — ${run.result.segments.length} segments${cost}`,
     );
   }
+}
+
+/** Each file's length in seconds, or null when it has no audio offmute can read (ffprobe
+ * can't open it, or it has no audio stream). Eight at a time. */
+async function audioLengths(files: string[]): Promise<(number | null)[]> {
+  const lengths: (number | null)[] = [];
+  for (let i = 0; i < files.length; i += 8) {
+    const batch = files.slice(i, i + 8).map((f) =>
+      probe(f).then(
+        (p) => (p.hasAudio && p.duration > 0 ? p.duration : null),
+        () => null,
+      ),
+    );
+    lengths.push(...(await Promise.all(batch)));
+  }
+  return lengths;
+}
+
+/**
+ * Several files, one after another: each already sends its chunks several at a time, and
+ * runs in one process share offmute's cost receipt, so two at once would mix their costs.
+ * A file that fails is reported and the rest go on. Returns how many failed.
+ */
+async function runMany(
+  files: string[],
+  opts: TranscribeCliOpts,
+  pretty: boolean,
+): Promise<number> {
+  const t0 = Date.now();
+  // A missing key or ffmpeg would fail every file the same way: stop before the first.
+  await preflight(pipelineOptions(files[0]!, opts, true));
+  const lengths = await audioLengths(files);
+  const unreadable = files.filter((_, i) => lengths[i] === null).map((f) => basename(f));
+  let estimateUsd = 0;
+  let audioSec = 0;
+  files.forEach((file, i) => {
+    const sec = lengths[i];
+    if (sec == null) return;
+    audioSec += sec;
+    estimateUsd += estimateRun(pipelineOptions(file, opts, true), sec).totalUsd;
+  });
+  banner(packageVersion, `${files.length} files`);
+  if (pretty) maybeFirstRunCheck(packageVersion);
+  batchPlan(audioSec, estimateUsd, unreadable);
+  if (!pretty) {
+    console.log(
+      `${files.length} files · ${formatDuration(Math.round(audioSec))} of audio · ~$${estimateUsd.toFixed(2)} estimated${unreadable.length > 0 ? ` · no audio offmute can read, left out: ${unreadable.join(", ")}` : ""}`,
+    );
+  }
+
+  const entries: BatchEntry[] = [];
+  const transcribed: Transcribed[] = [];
+  let plan: PlanEvent | undefined;
+  let spentUsd = 0;
+  let transcribedSec = 0;
+  // Files are numbered among those that run: the unreadable ones were left out above.
+  const runnable = files.length - unreadable.length;
+  let n = 0;
+  for (const [i, file] of files.entries()) {
+    const name = basename(file);
+    if (lengths[i] == null) {
+      entries.push({ name, error: "has no audio offmute can read" });
+      continue;
+    }
+    n++;
+    if (pretty) fileHeader(n, runnable, name);
+    else console.log(`\n[${n}/${runnable}] ${file}`);
+    try {
+      const run = await runFile(pipelineOptions(file, opts, true));
+      plan ??= run.plan;
+      spentUsd += run.done?.costUsd ?? 0;
+      transcribedSec += run.result.metadata.duration;
+      transcribed.push(run);
+      entries.push({ name, outputs: run.done?.outputs ?? [] });
+      if (pretty) outputsBlock(run.done?.outputs ?? [], resultLine(run));
+      else console.log(`Done. ${run.result.segments.length} segments.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      entries.push({ name, error: msg });
+      if (pretty) errorBlock(msg, errorHint(msg));
+      else console.error(`✗ ${msg}`);
+    }
+  }
+  finishUi();
+
+  const failed = entries.filter((e) => e.error);
+  const totals = `${formatDuration(Math.round(transcribedSec))} of audio · ~$${spentUsd.toFixed(2)} · ${formatDuration(Math.round((Date.now() - t0) / 1000))}`;
+  if (pretty) {
+    batchSummary(entries, totals);
+    if (transcribed.length > 0) tipsBlock(buildTips(transcribed, opts, plan));
+    starFooter();
+    process.stdout.write("\n");
+  } else {
+    console.log(
+      `\nDone: ${files.length - failed.length} of ${files.length} files transcribed (${totals})${failed.length > 0 ? `; failed: ${failed.map((e) => `${e.name} (${e.error!.split("\n")[0]})`).join(", ")}` : ""}`,
+    );
+  }
+  if (opts.notify && Date.now() - t0 > 120_000) {
+    notify(
+      "offmute-v2",
+      `${files.length - failed.length} of ${files.length} files transcribed${failed.length > 0 ? `, ${failed.length} failed` : ""} · ~$${spentUsd.toFixed(2)}`,
+    );
+  }
+  return failed.length;
 }
 
 function addTranscribeOptions(cmd: Command): Command {
@@ -220,7 +418,7 @@ function addTranscribeOptions(cmd: Command): Command {
     .option("-o, --output <dir>", "output directory (default: next to the input file)")
     .option(
       "-i, --intermediates <dir>",
-      "intermediates directory (default: auto-derived per input file so caches never collide)",
+      "intermediates directory (default: one per input in the OS temp dir; with several files, one per file inside this folder)",
     )
     .option("--instructions <text>", "custom instructions for the LLM")
     .option("--passes <list>", "comma-separated passes to run")
@@ -287,11 +485,15 @@ function addTranscribeOptions(cmd: Command): Command {
 
 addTranscribeOptions(
   program
-    .command("transcribe <input>", { isDefault: true })
-    .description("transcribe a video/audio file (default command)"),
-).action(async (input: string, opts: TranscribeCliOpts) => {
+    .command("transcribe <inputs...>", { isDefault: true })
+    .description(
+      "transcribe one or more video/audio files, or every one in a folder, one after another (default command)",
+    ),
+).action(async (inputs: string[], opts: TranscribeCliOpts) => {
   try {
-    await runTranscribe(input, opts);
+    const failed = await runTranscribe(inputs, opts);
+    // A failed file can leave its ASR polling in the background: exit once the output's out.
+    if (failed > 0) process.stdout.write("", () => process.exit(1));
   } catch (err) {
     // Print a clean, single-line message for expected errors (missing keys/ffmpeg/input,
     // bad model, network) plus a targeted hint. Full stack only in debug/OFFMUTE_DEBUG.

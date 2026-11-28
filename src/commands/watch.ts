@@ -26,22 +26,8 @@ import { join, extname, basename } from "node:path";
 import { transcribe } from "../core/pipeline.js";
 import { inputSignature, type PipelineOptions } from "../core/config.js";
 import { notify } from "../utils/notify.js";
+import { MEDIA_EXTS } from "./inputs.js";
 
-const MEDIA_EXTS = new Set([
-  ".mp4",
-  ".mov",
-  ".mkv",
-  ".webm",
-  ".avi",
-  ".m4a",
-  ".mp3",
-  ".wav",
-  ".aac",
-  ".flac",
-  ".ogg",
-  ".opus",
-  ".wma",
-]);
 const POLL_MS = 5000;
 
 interface WatchState {

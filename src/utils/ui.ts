@@ -16,6 +16,7 @@
  */
 import chalk from "chalk";
 import { stripVTControlCharacters } from "node:util";
+import { basename } from "node:path";
 import { logger } from "./logger.js";
 import { compactTime } from "../finalize/format.js";
 import type { ProgressEvent, StageName } from "../core/progress.js";
@@ -152,6 +153,11 @@ let clockName = "the timing ASR";
 let cellsTotal = 0;
 const cells = new Map<number, Cell>();
 let redone = 0;
+/** Several files in one call: they show the zero-storage line once, and leave their cost
+ * receipts to the summary at the end. */
+let many = false;
+/** The zero-storage line last shown, so several files show it once. */
+let storageShown = "";
 const restoreConsole: (() => void)[] = [];
 
 // ─── Terminal ───────────────────────────────────────────────────────────────
@@ -331,9 +337,9 @@ export function onProgress(e: ProgressEvent): void {
       println(`  ${bits.join(DOT)}`);
       if (e.zeroStorage) {
         const unasked = e.notAsked.map((p) => p.name).join(", ");
-        println(
-          `  ${chalk.green("zero storage")}${unasked ? chalk.dim(` · ${unasked} can't be asked to keep nothing`) : ""}`,
-        );
+        const line = `  ${chalk.green("zero storage")}${unasked ? chalk.dim(` · ${unasked} can't be asked to keep nothing`) : ""}`;
+        if (line !== storageShown) println(line);
+        storageShown = line;
       }
       println();
       return;
@@ -377,7 +383,7 @@ export function onProgress(e: ProgressEvent): void {
       }
       const facts = [
         e.words !== undefined && `${count(e.words)} words`,
-        e.speakers && `${e.speakers} voices`,
+        e.speakers && `${e.speakers} voice${e.speakers === 1 ? "" : "s"}`,
         languageName(e.language),
         e.state === "cached" && "from the cache",
       ].filter(Boolean);
@@ -468,11 +474,12 @@ function handleLine(level: "debug" | "info" | "warn" | "error", msg: string): vo
   }
   if (msg.startsWith("receipt:")) {
     completeLane();
-    println(`\n  ${chalk.bold("receipt")} ${chalk.yellow(msg.slice(9))}`);
+    // With several files, each one's cost is on its result line and the total at the end.
+    if (!many) println(`\n  ${chalk.bold("receipt")} ${chalk.yellow(msg.slice(9))}`);
     return;
   }
   if (msg.startsWith("  ") && /\$\d/.test(msg)) {
-    println(chalk.dim(`     ${msg.trim()}`));
+    if (!many) println(chalk.dim(`     ${msg.trim()}`));
     return;
   }
   if (lane?.stage === "preprocess" && msg.startsWith("extracting ")) {
@@ -494,9 +501,12 @@ function stopOnSignal(signal: NodeJS.Signals): void {
   process.exit(signal === "SIGINT" ? 130 : 143);
 }
 
-/** Turn the live display on (a TTY run of the CLI) or leave logging as it is. */
-export function configureUi(opts: { enabled: boolean }): void {
+/** Turn the live display on (a TTY run of the CLI) or leave logging as it is. `many`: the
+ * call transcribes several files, one after another. */
+export function configureUi(opts: { enabled: boolean; many?: boolean }): void {
   active = opts.enabled;
+  many = opts.many ?? false;
+  storageShown = "";
   if (!active) return;
   logger.setSink((level, msg) => {
     handleLine(level, msg);
@@ -544,11 +554,67 @@ export function finishUi(): void {
 
 // ─── Blocks the CLI prints itself ───────────────────────────────────────────
 
-export function banner(version: string, inputName: string): void {
+/** The first line: offmute's name and version, and what this call transcribes. */
+export function banner(version: string, title: string): void {
   if (!active) return;
   println(
-    `\n${wordmark()}${chalk.dim("-v2")} ${chalk.dim(version)}  ${chalk.bold(inputName)}`,
+    `\n${wordmark()}${chalk.dim("-v2")} ${chalk.dim(version)}  ${chalk.bold(title)}`,
   );
+}
+
+/** Several files: how much audio they hold, what they should cost, and the ones that can't
+ * be read, which are left out. */
+export function batchPlan(
+  audioSec: number,
+  estimateUsd: number,
+  unreadable: string[],
+): void {
+  if (!active) return;
+  println(
+    `  ${chalk.bold(audioLength(audioSec))} of audio${DOT}${chalk.yellow(`~$${estimateUsd.toFixed(2)}`)} estimated${DOT}one file at a time`,
+  );
+  for (const name of unreadable) {
+    println(
+      `  ${FAIL} ${name} ${chalk.dim("has no audio offmute can read, so it's left out")}`,
+    );
+  }
+}
+
+/** The start of one file's run, among several. */
+export function fileHeader(index: number, count: number, name: string): void {
+  if (!active) return;
+  println(
+    `\n${chalk.cyan("▌")} ${chalk.bold(name)}  ${chalk.dim(`${index} of ${count}`)}`,
+  );
+}
+
+/** One file's outcome, for the summary after several. */
+export interface BatchEntry {
+  name: string;
+  /** The files its run wrote. */
+  outputs?: string[];
+  /** Why it failed. */
+  error?: string;
+}
+
+/** The end of several files: each one's outcome under a line of totals. */
+export function batchSummary(entries: BatchEntry[], totals: string): void {
+  const ok = entries.filter((e) => !e.error).length;
+  const all = ok === entries.length;
+  const head = all
+    ? `${ok} files transcribed`
+    : `${ok} of ${entries.length} files transcribed`;
+  process.stdout.write(
+    `\n${all ? TICK : WARN} ${chalk.bold(head)}${chalk.dim(` · ${totals}`)}\n`,
+  );
+  const width = Math.max(...entries.map((e) => columnsOf(e.name)));
+  for (const e of entries) {
+    const name = e.name + " ".repeat(width - columnsOf(e.name));
+    const outcome = e.error
+      ? chalk.red(e.error.split("\n")[0]!.slice(0, 100))
+      : chalk.dim(`→ ${(e.outputs ?? []).map((f) => basename(f)).join(" · ")}`);
+    process.stdout.write(`  ${e.error ? FAIL : TICK} ${name}  ${outcome}\n`);
+  }
 }
 
 /** The end of a run: what it made and where. */
