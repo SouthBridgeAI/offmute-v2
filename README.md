@@ -238,15 +238,22 @@ it off:
 ## Fix a name in two seconds
 
 The models only have the audio — if nobody says their own name, you'll get an honest
-`Speaker A`. Fixing it doesn't cost a re-run:
+`Speaker A`. In a terminal, offmute asks you itself once the transcript is written: for each
+voice it couldn't name, it shows the three longest things that voice said, each with the line
+before and after it, and asks who it is. Type a name, or press Enter to keep the label; Ctrl-C
+stops asking. With several files it asks after the last one, so a batch never waits halfway.
+It doesn't ask when its output is piped, in `watch`, or from the library, and
+`--no-interactive` turns it off.
+
+Fixing a name later doesn't cost a re-run either:
 
 ```bash
 offmute-v2 rename meeting.mp4 "Speaker A=Priya" "Speaker B=Jay"
 ```
 
-It finds the run's cache, applies the names, regenerates the outputs, and remembers the fix for
-future re-runs. Or tell it who was in the room up front: `--speakers "Priya,Jay"` — if one known
-name is left over and one voice unnamed, they bind by elimination.
+Both find the run's cache, apply the names, rewrite the outputs (the summary too), and remember
+the names for future re-runs. Or tell it who was in the room up front: `--speakers "Priya,Jay"` —
+if one known name is left over and one voice unnamed, they bind by elimination.
 
 ## CLI reference
 
@@ -261,6 +268,7 @@ offmute-v2 <inputs...> [options]  # transcribe files, or every recording in a fo
 | `--summary`                             | off                   | also write TL;DR / decisions / action items                                      |
 | `--instructions <text>`                 | –                     | guide the ear: _"the host is Alice; spell it Xiao, not Shao"_                    |
 | `--speakers <names>`                    | –                     | who was in the room (helps naming; comma-separated)                              |
+| `--no-interactive`                      | asks in a terminal    | don't ask who the voices offmute couldn't name are                               |
 | `--model <name>`                        | `gemini-4-hydrogen`   | any Gemini model id · `gemini-3.8-flash` ~⅓ the cost                             |
 | `--pro`                                 | off                   | `gemini-4-argon`: a little more speech, ~1.7× the time                           |
 | `--no-zero-storage`                     | asks for zero storage | let providers keep requests under their own retention                            |
@@ -314,7 +322,8 @@ ships as `offmute-v2/browser` (fetch providers + optional ffmpeg.wasm).
 ## What can go wrong (honestly)
 
 - **Two similar voices, nobody says a name** → you get correct turn-taking with `Speaker A/B`
-  labels, not a confident wrong guess. That's by design; `rename` or `--speakers` closes the gap.
+  labels, not a confident wrong guess. That's by design; in a terminal offmute asks you who they
+  are, and `rename` or `--speakers` closes the gap anywhere else.
 - **Heard names get spelled by ear** — "Hanjun" may render as "Hanjin" between runs. The
   recording's filename and your `--instructions` both feed the namer; `rename` fixes stragglers.
 - **Network blips** → every upload retries with backoff for ~90s; if a run still dies, re-running
