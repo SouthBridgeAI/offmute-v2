@@ -88,6 +88,18 @@ offmute-v2 0.2.0  design-review.m4a
 Stop it whenever you like (Ctrl-C, a closed laptop): run the same command again and it carries
 on from what finished, AssemblyAI's job included.
 
+Several recordings at once? Name them all, or a folder:
+
+```bash
+npx offmute-v2 standup.m4a design-review.mp4
+npx offmute-v2 ~/Recordings        # every audio and video file in it (not its subfolders)
+```
+
+They run one after another, each with its own transcript next to it. The first line says how
+much audio there is and what it should cost; a file that fails is reported and the rest carry
+on; the last lines list what each file became. Stopped halfway, the same command picks up where
+it left off: the finished files come straight from the cache.
+
 ## What you get
 
 A transcript that reads like a person took minutes, timed like a machine kept the clock:
@@ -239,28 +251,28 @@ name is left over and one voice unnamed, they bind by elimination.
 ## CLI reference
 
 ```bash
-offmute-v2 <input> [options]      # transcribe (default command)
+offmute-v2 <inputs...> [options]  # transcribe files, or every recording in a folder (default)
 ```
 
-| option                                  | default               |                                                                 |
-| --------------------------------------- | --------------------- | --------------------------------------------------------------- |
-| `-o, --output <dir>`                    | next to input         | where transcripts land                                          |
-| `--formats <list>`                      | `md`                  | any of `md,srt,txt,html,json`                                   |
-| `--summary`                             | off                   | also write TL;DR / decisions / action items                     |
-| `--instructions <text>`                 | –                     | guide the ear: _"the host is Alice; spell it Xiao, not Shao"_   |
-| `--speakers <names>`                    | –                     | who was in the room (helps naming; comma-separated)             |
-| `--model <name>`                        | `gemini-4-hydrogen`   | any Gemini model id · `gemini-3.8-flash` ~⅓ the cost            |
-| `--pro`                                 | off                   | `gemini-4-argon`: a little more speech, ~1.7× the time          |
-| `--no-zero-storage`                     | asks for zero storage | let providers keep requests under their own retention           |
-| `--language <code>`                     | detected by the ASR   | the recording's language, e.g. `ko`, `ml`, `hi`                 |
-| `--timestamped <p>`                     | `assemblyai`          | `elevenlabs` (Scribe v2) · `whisper-groq` (free) · `none`       |
-| `--reasoner <name>`                     | `deepseek-chat`       | naming/summary model — DeepSeek, Gemini, GLM, Kimi, GPT, Claude |
-| `--level <1\|2\|3>`                     | `3`                   | 1 separation · 2 anonymous-consistent · 3 **verified names**    |
-| `--identify <mode>`                     | `dual`                | two reasoners + adjudication · `single`                         |
-| `--md-style <s>`                        | `merged`              | merged paragraphs · `turns` for one block per turn              |
-| `--chunk-seconds` / `--overlap-seconds` | `600` / `60`          | chunking                                                        |
-| `--force`                               | –                     | ignore caches and recompute                                     |
-| `-i <dir>`                              | OS temp, per input    | cache location (printed each run)                               |
+| option                                  | default               |                                                                                  |
+| --------------------------------------- | --------------------- | -------------------------------------------------------------------------------- |
+| `-o, --output <dir>`                    | next to input         | where transcripts land                                                           |
+| `--formats <list>`                      | `md`                  | any of `md,srt,txt,html,json`                                                    |
+| `--summary`                             | off                   | also write TL;DR / decisions / action items                                      |
+| `--instructions <text>`                 | –                     | guide the ear: _"the host is Alice; spell it Xiao, not Shao"_                    |
+| `--speakers <names>`                    | –                     | who was in the room (helps naming; comma-separated)                              |
+| `--model <name>`                        | `gemini-4-hydrogen`   | any Gemini model id · `gemini-3.8-flash` ~⅓ the cost                             |
+| `--pro`                                 | off                   | `gemini-4-argon`: a little more speech, ~1.7× the time                           |
+| `--no-zero-storage`                     | asks for zero storage | let providers keep requests under their own retention                            |
+| `--language <code>`                     | detected by the ASR   | the recording's language, e.g. `ko`, `ml`, `hi`                                  |
+| `--timestamped <p>`                     | `assemblyai`          | `elevenlabs` (Scribe v2) · `whisper-groq` (free) · `none`                        |
+| `--reasoner <name>`                     | `deepseek-chat`       | naming/summary model — DeepSeek, Gemini, GLM, Kimi, GPT, Claude                  |
+| `--level <1\|2\|3>`                     | `3`                   | 1 separation · 2 anonymous-consistent · 3 **verified names**                     |
+| `--identify <mode>`                     | `dual`                | two reasoners + adjudication · `single`                                          |
+| `--md-style <s>`                        | `merged`              | merged paragraphs · `turns` for one block per turn                               |
+| `--chunk-seconds` / `--overlap-seconds` | `600` / `60`          | chunking                                                                         |
+| `--force`                               | –                     | ignore caches and recompute                                                      |
+| `-i <dir>`                              | OS temp, per input    | cache location (printed each run); with several files, one folder per file in it |
 
 ```bash
 offmute-v2 watch <dir>       # daemon: transcribe files as they appear

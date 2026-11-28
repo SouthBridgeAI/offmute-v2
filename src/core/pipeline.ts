@@ -46,7 +46,12 @@ import { AssemblyAIProvider } from "../providers/assemblyai.js";
 import { WhisperGroqClient } from "../providers/whisper-groq.js";
 import { ElevenLabsClient } from "../providers/elevenlabs.js";
 import { setLlmLogPath, resetLlmUsage, getLlmUsage } from "../providers/llm-log.js";
-import { estimateRunCost, computeReceipt, PRICES_AS_OF } from "./pricing.js";
+import {
+  estimateRunCost,
+  computeReceipt,
+  PRICES_AS_OF,
+  type CostEstimate,
+} from "./pricing.js";
 import { recordRun } from "./stats.js";
 import { describeMeeting, type MeetingDescription } from "../transcribe/describe.js";
 import {
@@ -132,6 +137,48 @@ function stageTag(name: string): (err: unknown) => never {
   };
 }
 
+/**
+ * What every run needs before anything is spent: ffmpeg, a Gemini key, and the key of the
+ * timing ASR it will use. Throws the error the run would. `transcribe` calls it; the CLI also
+ * calls it once before several files, so a missing key stops there instead of failing each.
+ */
+export async function preflight(opts: PipelineOptions): Promise<void> {
+  const options = resolveOptions(opts);
+  const keys = resolveKeys(options.apiKeys);
+  if (!(await checkFfmpeg())) throw new Error("ffmpeg/ffprobe not found in PATH");
+  if (!keys.gemini) throw new Error("GEMINI_API_KEY (or GOOGLE_API_KEY) is required");
+  // The timing ASR's key too, so a missing ASSEMBLYAI_API_KEY fails in milliseconds
+  // instead of after a full transcription run.
+  if (!has(options.passes, "timestamped") && !has(options.passes, "align")) return;
+  const tsProvider = options.timestampedProvider ?? "assemblyai";
+  if (tsProvider === "assemblyai" && !keys.assemblyai) {
+    throw new Error(
+      "ASSEMBLYAI_API_KEY is required for the timestamped pass (or use --timestamped elevenlabs / whisper-groq)",
+    );
+  }
+  if (tsProvider === "whisper-groq" && !keys.groq) {
+    throw new Error("GROQ_API_KEY is required for --timestamped whisper-groq");
+  }
+  if (tsProvider === "elevenlabs" && !keys.elevenlabs) {
+    throw new Error("ELEVENLABS_API_KEY is required for --timestamped elevenlabs");
+  }
+}
+
+/** What a run with `opts` should cost on `durationSec` of audio: the estimate its plan
+ * shows before any paid call. */
+export function estimateRun(opts: PipelineOptions, durationSec: number): CostEstimate {
+  const options = resolveOptions(opts);
+  return estimateRunCost({
+    durationSec,
+    model: options.model ?? DEFAULT_TRANSCRIBE_MODEL,
+    reasoner: options.reasoner ?? DEFAULT_REASONER_MODEL,
+    tsProvider: options.timestampedProvider ?? "assemblyai",
+    chunkSec: options.chunkDurationSec,
+    overlapSec: options.chunkOverlapSec,
+    identify: options.diarizationLevel >= 3 && has(options.passes, "identify"),
+  });
+}
+
 export async function transcribe(opts: PipelineOptions): Promise<TranscriptResult> {
   // Validate the one truly-required option up front with a clear message (rather than
   // crashing deep in path-resolution when called as a library without an input).
@@ -209,27 +256,9 @@ export async function transcribe(opts: PipelineOptions): Promise<TranscriptResul
   // Every Gemini client in this run asks for the same storage behaviour.
   const geminiOpts = { zeroStorage: options.zeroStorage };
 
-  if (!(await checkFfmpeg())) throw new Error("ffmpeg/ffprobe not found in PATH");
-  if (!keys.gemini) throw new Error("GEMINI_API_KEY (or GOOGLE_API_KEY) is required");
-
-  // Validate the timestamped-provider key up front too (before the expensive LLM pass),
-  // so a missing ASSEMBLYAI_API_KEY fails in milliseconds instead of after a full
-  // transcription run.
+  await preflight(opts);
   const tsProvider = options.timestampedProvider ?? "assemblyai";
   const willTimestamp = has(passes, "timestamped") || has(passes, "align");
-  if (willTimestamp) {
-    if (tsProvider === "assemblyai" && !keys.assemblyai) {
-      throw new Error(
-        "ASSEMBLYAI_API_KEY is required for the timestamped pass (or use --timestamped elevenlabs / whisper-groq)",
-      );
-    }
-    if (tsProvider === "whisper-groq" && !keys.groq) {
-      throw new Error("GROQ_API_KEY is required for --timestamped whisper-groq");
-    }
-    if (tsProvider === "elevenlabs" && !keys.elevenlabs) {
-      throw new Error("ELEVENLABS_API_KEY is required for --timestamped elevenlabs");
-    }
-  }
 
   // ---------- 1. PREPROCESS ----------
   let probeInfo: ProbeResult | null = null;
@@ -275,15 +304,7 @@ export async function transcribe(opts: PipelineOptions): Promise<TranscriptResul
   const duration = probeInfo.duration;
 
   // Predictive cost: printed before any paid call, so surprises happen up front.
-  const estimate = estimateRunCost({
-    durationSec: duration,
-    model: models.transcribe,
-    reasoner: models.reasoner,
-    tsProvider,
-    chunkSec: options.chunkDurationSec,
-    overlapSec: options.chunkOverlapSec,
-    identify: options.diarizationLevel >= 3 && has(passes, "identify"),
-  });
+  const estimate = estimateRun(opts, duration);
   logger.info(
     `estimated cost ~$${estimate.totalUsd.toFixed(2)}${estimate.incomplete ? " (+unpriced parts)" : ""}  [${estimate.lines.join(" · ")}]`,
   );

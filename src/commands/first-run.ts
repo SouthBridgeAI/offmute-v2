@@ -12,8 +12,29 @@ import { DEFAULT_TRANSCRIBE_MODEL, PRO_TRANSCRIBE_MODEL } from "../core/models.j
 
 /** What a version changed for someone upgrading, shown on its first run. */
 const WHATS_NEW: Record<string, string> = {
+  "0.3.0":
+    "several files in one call: offmute-v2 a.mp4 b.m4a, or a folder (offmute-v2 ~/Recordings), one after another",
   "0.2.0": `transcribes with ${DEFAULT_TRANSCRIBE_MODEL} (--pro: ${PRO_TRANSCRIBE_MODEL}), asks providers to keep nothing (--no-zero-storage turns that off), and a stopped run picks up where it left off`,
 };
+
+/** Whether version `a` is later than `b` (a prerelease tag is ignored). */
+function isNewer(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((v) => v.split("-")[0]!.split(".").map(Number));
+  for (let i = 0; i < 3; i++) {
+    const d = (x![i] ?? 0) - (y![i] ?? 0);
+    if (d !== 0) return d > 0;
+  }
+  return false;
+}
+
+/** The news to show on the first run of `version`, newest first: every release since
+ * `last`, the version run before (someone skipping 0.2.0 still hears zero storage is on),
+ * or only this one's when there was none. */
+export function newsSince(last: string | null, version: string): [string, string][] {
+  return Object.entries(WHATS_NEW)
+    .filter(([v]) => !isNewer(v, version) && (last ? isNewer(v, last) : v === version))
+    .sort(([a], [b]) => (isNewer(a, b) ? -1 : 1));
+}
 
 export function maybeFirstRunCheck(version: string): boolean {
   let last: string | null = null;
@@ -40,8 +61,9 @@ export function maybeFirstRunCheck(version: string): boolean {
       `first run of ${chalk.reset.bold(version)}${chalk.dim(" — checking your setup (offline; `offmute-v2 doctor` pings live)")}`,
     ),
   );
-  const news = WHATS_NEW[version];
-  if (news) lines.push(`  ${chalk.cyan("new")} ${chalk.dim(news)}`);
+  for (const [v, text] of newsSince(last, version)) {
+    lines.push(`  ${chalk.cyan(`new in ${v}`)} ${chalk.dim(text)}`);
+  }
   lines.push(
     `  ${have(keys.gemini)} GEMINI_API_KEY        ${chalk.dim("transcription — required")}`,
   );

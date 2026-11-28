@@ -8,7 +8,7 @@ import type { ChunkPlan } from "./types.js";
 import type { ProgressListener } from "./progress.js";
 import { DEFAULT_TRANSCRIBE_MODEL } from "./models.js";
 import { createHash } from "node:crypto";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { statSync } from "node:fs";
 import { tmpdir } from "node:os";
 
@@ -232,17 +232,18 @@ export function resolveOptions(
 }
 
 /**
- * Derive a per-input intermediates directory in the OS temp dir, so we never clutter the
- * folder next to the user's media (and the OS reclaims the space). Keyed by the input's
- * absolute path so different files never share a cache — e.g.
+ * Derive a per-input intermediates directory, in the OS temp dir unless `parent` is given, so
+ * we never clutter the folder next to the user's media (and the OS reclaims the space). Keyed
+ * by the input's absolute path so different files never share a cache — e.g.
  * `/var/folders/.../offmute-v2-vmeeting-a1b2c3d4`. The pipeline logs this path on every run
- * so it's easy to open; pass `-i` to override (e.g. to keep intermediates next to outputs).
+ * so it's easy to open; pass `-i` to override it, or, with several files, to choose the
+ * folder their caches go in.
  */
-export function deriveIntermediatesDir(input: string): string {
+export function deriveIntermediatesDir(input: string, parent = tmpdir()): string {
   const abs = resolve(input);
   const hash = createHash("sha1").update(abs).digest("hex").slice(0, 8);
   const base = basename(input, extOf(input)) || "input";
-  return `${tmpdir()}/offmute-v2-${base}-${hash}`;
+  return join(parent, `offmute-v2-${base}-${hash}`);
 }
 
 function extOf(p: string): string {
