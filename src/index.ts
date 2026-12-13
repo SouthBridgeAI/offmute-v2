@@ -59,7 +59,7 @@ export type {
   IdentifyV2Decision,
 } from "./diarize/identify2.js";
 export type { ChatClient } from "./providers/openai-compat.js";
-export { finalizeSegments } from "./finalize/finalize.js";
+export { finalizeSegments, withoutNotes } from "./finalize/finalize.js";
 export { formatSrt, formatMarkdown, formatText, formatJson } from "./finalize/format.js";
 export { formatHtml } from "./finalize/html.js";
 export { summarizeTranscript } from "./finalize/summary.js";

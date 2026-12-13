@@ -3,7 +3,11 @@ import { alignSegments } from "../src/align/aligner.js";
 import type { AlignedSegment, AlignedWord } from "../src/align/aligner.js";
 import { fillAsrGaps } from "../src/align/fill-gaps.js";
 import { assignGlobalSpeakers } from "../src/diarize/consistency.js";
-import { finalizeSegments, trimSeamOverlaps } from "../src/finalize/finalize.js";
+import {
+  finalizeSegments,
+  trimSeamOverlaps,
+  withoutNotes,
+} from "../src/finalize/finalize.js";
 import { formatMarkdown, formatSrt } from "../src/finalize/format.js";
 import { speakerSamples } from "../src/commands/label.js";
 import type { ParsedLlmSegment } from "../src/transcribe/llm-transcribe.js";
@@ -218,6 +222,21 @@ describe("readable transcripts", () => {
   it("Markdown: a long quiet end gets its silence too", () => {
     const md = formatMarkdown(result(segments, 120));
     expect(md.trimEnd().endsWith("`[00:31]` *[silence, 1 min 29 s]*")).toBe(true);
+  });
+
+  it("--no-notes: only what was said, turns merged as before, no silences", () => {
+    const plain = withoutNotes(result(segments, 120));
+    const md = formatMarkdown(plain);
+    const body = md.slice(md.indexOf("## Transcript")).split("\n").filter(Boolean);
+    expect(body.slice(1)).toEqual([
+      "`[00:00]` **Karen:** Okay, let's start. Sales are up. Where were we? Right.",
+    ]);
+    expect(formatSrt(plain)).not.toMatch(/[[(]/);
+    expect(plain.segments.map((s) => s.id)).toEqual([1, 2, 3, 4]);
+    const [said] = withoutNotes(
+      result([seg({ id: 1, text: "That's insane [laughs]." })]),
+    ).segments;
+    expect(said!.text).toBe("That's insane.");
   });
 
   it("SRT: a sound gets its own cue with no name and a real length; notes stay in place", () => {

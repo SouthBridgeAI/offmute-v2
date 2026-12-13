@@ -7,8 +7,8 @@
  * (ipgu noted clamping can re-introduce overlaps but didn't re-check).
  */
 import type { AlignedSegment } from "../align/aligner.js";
-import type { Segment } from "../core/types.js";
-import { hasSpeech, textTokens, tokenize } from "../align/normalize.js";
+import type { Segment, TranscriptResult } from "../core/types.js";
+import { hasSpeech, NOTE, textTokens, tokenize } from "../align/normalize.js";
 
 const MIN_DUR = 0.5;
 const OVERLAP_GAP = 0.05; // 50ms gap between adjacent blocks
@@ -255,4 +255,24 @@ export function finalizeSegments(segments: AlignedSegment[]): Segment[] {
   return [...speech, ...notes]
     .sort((a, b) => a.start - b.start)
     .map((s, i) => ({ ...s, id: i + 1 }));
+}
+
+/** The transcript with only what was said (--no-notes): notes such as "[laughs]" leave the
+ * text and the words, lines that were only a note go, tone goes, and the result says so, so
+ * no format measures silences either. The run's cache keeps the notes. */
+export function withoutNotes(result: TranscriptResult): TranscriptResult {
+  const segments = result.segments
+    .filter((s) => hasSpeech(s.text))
+    .map((s, i) => ({
+      ...s,
+      id: i + 1,
+      text: s.text
+        .replace(NOTE, " ")
+        .replace(/\s+/g, " ")
+        .replace(/ ([,.;:!?])/g, "$1")
+        .trim(),
+      tone: [],
+      words: s.words?.filter((w) => !w.note),
+    }));
+  return { ...result, segments, metadata: { ...result.metadata, notes: false } };
 }

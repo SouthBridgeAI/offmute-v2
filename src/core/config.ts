@@ -68,6 +68,9 @@ export interface PipelineOptions {
   formats?: OutputFormat[];
   /** Markdown layout: merged same-speaker paragraphs (default) or one block per turn. */
   mdStyle?: "merged" | "turns";
+  /** Notes in the transcript ("[laughs]", "[typing]", "[silence, 12 s]") and tone. Default
+   * true; false leaves only what was said. It changes what's shown, not what's transcribed. */
+  notes?: boolean;
   /** Write a meeting summary (<name>.summary.md) via the reasoner. Default false. */
   summary?: boolean;
   /** Target diarization level. */
@@ -210,6 +213,7 @@ export function resolveOptions(
     saveIntermediates: opts.saveIntermediates ?? true,
     formats: opts.formats ?? ["md"],
     mdStyle: opts.mdStyle ?? "merged",
+    notes: opts.notes ?? true,
     summary: opts.summary ?? false,
     // Level 3 is the default: display names must come from the VERIFIED identify pass.
     // (A describe-pass roster once bound names to the wrong voices and level 2 shipped

@@ -161,16 +161,18 @@ export type TranscriptLine =
   | { kind: "silence"; start: number; seconds: number };
 
 /** The transcript as readable lines, in time order. A silence is measured between everything
- * heard, speech and sounds alike, from the recording's start to its end. `merged` joins a
- * speaker's consecutive segments into one turn unless a silence or a sound falls between. */
+ * heard, speech and sounds alike, from the recording's start to its end; a run without notes
+ * (--no-notes) has none. `merged` joins a speaker's consecutive segments into one turn
+ * unless a silence or a sound falls between. */
 export function transcriptLines(
   result: TranscriptResult,
   merged: boolean,
 ): TranscriptLine[] {
+  const silences = result.metadata.notes !== false;
   const lines: TranscriptLine[] = [];
   let reach = 0; // where what was heard so far ends; the recording's start before anything
   for (const seg of result.segments) {
-    if (seg.start - reach >= SILENCE_SEC) {
+    if (silences && seg.start - reach >= SILENCE_SEC) {
       lines.push({ kind: "silence", start: reach, seconds: seg.start - reach });
     }
     reach = Math.max(reach, seg.end);
@@ -184,7 +186,7 @@ export function transcriptLines(
       lines.push({ kind: "speech", start: seg.start, name, segments: [seg] });
     }
   }
-  if (lines.length && result.metadata.duration - reach >= SILENCE_SEC) {
+  if (silences && lines.length && result.metadata.duration - reach >= SILENCE_SEC) {
     lines.push({
       kind: "silence",
       start: reach,

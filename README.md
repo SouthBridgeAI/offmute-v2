@@ -137,7 +137,8 @@ know for sure we would have _[trails off]_
 `[00:46]` **Speaker B:** _(apologetic)_ Sorry, someone just came in. Where were we?
 ```
 
-One file by default; five formats when you want them:
+They're on by default; `--no-notes` leaves only what was said. One file by default; five formats
+when you want them:
 
 | format           | what it's for                                                                            |
 | ---------------- | ---------------------------------------------------------------------------------------- |
@@ -292,6 +293,7 @@ offmute-v2 <inputs...> [options]  # transcribe files, or every recording in a fo
 | `--level <1\|2\|3>`                     | `3`                   | 1 separation · 2 anonymous-consistent · 3 **verified names**                     |
 | `--identify <mode>`                     | `dual`                | two reasoners + adjudication · `single`                                          |
 | `--md-style <s>`                        | `merged`              | merged paragraphs · `turns` for one block per turn                               |
+| `--no-notes`                            | notes and tone on     | only what was said: no `[laughs]`, `[typing]`, silences or tone                  |
 | `--chunk-seconds` / `--overlap-seconds` | `600` / `60`          | chunking                                                                         |
 | `--force`                               | –                     | ignore caches and recompute                                                      |
 | `-i <dir>`                              | OS temp, per input    | cache location (printed each run); with several files, one folder per file in it |

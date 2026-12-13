@@ -126,6 +126,9 @@ export interface TranscriptMetadata {
   quality?: TranscriptQuality;
   /** Whether this run asked providers to keep nothing (PipelineOptions.zeroStorage). */
   zeroStorage?: boolean;
+  /** false when the run left out notes, tone and silences (PipelineOptions.notes); the
+   * formatters then measure no silences either. */
+  notes?: boolean;
 }
 
 /** One LLM chunk's coverage against the ASR. */
