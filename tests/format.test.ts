@@ -137,6 +137,20 @@ describe("formatSrt cue caps", () => {
     for (let i = 1; i < times.length; i++)
       expect(times[i]!).toBeGreaterThanOrEqual(times[i - 1]!);
   });
+
+  it("keeps every word of a long word-timed turn, the last cue included", () => {
+    const said = Array.from({ length: 30 }, (_, i) => `word${i}`);
+    const words = said.map((text, i) => ({ text, start: i * 0.4, end: i * 0.4 + 0.3 }));
+    const srt = formatSrt(
+      result([seg({ id: 1, start: 0, end: 12, text: said.join(" "), words })]),
+      { labelSpeakers: false },
+    );
+    const cues = srt.split("\n\n").filter((c) => c.trim());
+    expect(cues.length).toBeGreaterThan(1);
+    expect(cues.map((c) => c.trim().split("\n").slice(2).join(" ")).join(" ")).toBe(
+      said.join(" "),
+    );
+  });
 });
 
 describe("compactTime", () => {

@@ -99,6 +99,7 @@ interface TranscribeCliOpts {
   logLevel: string;
   notify: boolean;
   interactive: boolean;
+  notes: boolean;
 }
 
 /** A file this call transcribed, with what came of it. */
@@ -211,6 +212,7 @@ function pipelineOptions(
       ? (opts.formats.split(",") as ("srt" | "md" | "json" | "txt" | "html")[])
       : undefined, // undefined → defaults to ["md"]
     mdStyle: opts.mdStyle,
+    notes: opts.notes,
     summary: opts.summary,
     knownSpeakers: opts.speakers
       ? opts.speakers
@@ -491,6 +493,10 @@ function addTranscribeOptions(cmd: Command): Command {
       "merged",
     )
     .option(
+      "--no-notes",
+      "leave out notes ([laughs], [typing], [silence, 12 s]) and tone: only what was said",
+    )
+    .option(
       "--summary",
       "also write <name>.summary.md (TL;DR, decisions, action items)",
       false,
@@ -599,6 +605,7 @@ program
   .option("-o, --output <dir>", "write transcripts here (default: next to each input)")
   .option("--formats <list>", "output formats: srt,md,txt,html,json (default: md)")
   .option("--md-style <style>", "markdown layout: merged | turns", "merged")
+  .option("--no-notes", "leave out notes ([laughs], [typing], silences) and tone")
   .option("--summary", "also write a summary per file", false)
   .option("--instructions <text>", "custom instructions for the LLM")
   .option(
@@ -642,6 +649,7 @@ program
         timestamped?: "assemblyai" | "elevenlabs" | "whisper-groq" | "none";
         language?: string;
         zeroStorage: boolean;
+        notes: boolean;
       },
     ) => {
       let level = parseInt(opts.level, 10) as 1 | 2 | 3;
@@ -656,6 +664,7 @@ program
             ? (opts.formats.split(",") as ("srt" | "md" | "json" | "txt" | "html")[])
             : undefined,
           mdStyle: opts.mdStyle,
+          notes: opts.notes,
           summary: opts.summary,
           instructions: opts.instructions,
           knownSpeakers: opts.speakers

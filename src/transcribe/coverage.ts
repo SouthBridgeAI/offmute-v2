@@ -34,11 +34,8 @@ export function chunkCoverage(
   start: number,
   end: number,
 ): ChunkCoverage {
-  // Bracketed annotations ([inaudible], [silence]) are the LLM's notes, not speech.
-  const llmWords = segments.reduce(
-    (n, s) => n + tokenize(s.text.replace(/\[[^\]]*\]/g, " ")).length,
-    0,
-  );
+  // Notes ([inaudible], [laughs]) aren't speech: tokenize leaves them out.
+  const llmWords = segments.reduce((n, s) => n + tokenize(s.text).length, 0);
   const asrCount = asrWords.reduce(
     (n, w) => n + (w.start >= start && w.start < end ? tokenize(w.text).length : 0),
     0,

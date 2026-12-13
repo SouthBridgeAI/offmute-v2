@@ -14,13 +14,15 @@ export interface Segment {
   start: number;
   /** End time in seconds (absolute). */
   end: number;
-  /** Global, consistent speaker label, e.g. "speaker_0" or "Hrishi". */
+  /** Global, consistent speaker label, e.g. "speaker_0" or "Hrishi". Empty for a line that is
+   * only a sound no one in particular made, such as "[typing]" or "[door closes]". */
   speaker: string;
   /** Display name for the speaker (may equal `speaker` until identification). */
   speakerName?: string;
-  /** The transcribed words. */
+  /** The transcribed words, with notes in square brackets where they happen: "[laughs]",
+   * "[trails off]", "[typing]", "[inaudible]". */
   text: string;
-  /** Free-form tone/emotion/behavior annotations, e.g. "hesitant", "laughing". */
+  /** How the line is said, when it matters, e.g. "hesitant", "joking", "laughing". */
   tone?: string[];
   /** Where the timing came from — useful for debugging alignment. */
   timingSource?: "llm" | "aligned" | "timestamped" | "interpolated" | "coarse";
@@ -30,8 +32,15 @@ export interface Segment {
   sourceChunk?: number;
   /** Alignment confidence in [0,1] when produced by the aligner. */
   confidence?: number;
-  /** Per-word timing (for SRT sub-splitting of long turns). */
-  words?: { text: string; start: number; end: number; matched?: boolean }[];
+  /** Per-word timing (for SRT sub-splitting of long turns). A note from the text sits among
+   * the words in its place, with `note: true` and the time of the word before it. */
+  words?: {
+    text: string;
+    start: number;
+    end: number;
+    matched?: boolean;
+    note?: boolean;
+  }[];
 }
 
 /** A planned audio chunk with overlap metadata for clean deduplication. */
@@ -117,6 +126,9 @@ export interface TranscriptMetadata {
   quality?: TranscriptQuality;
   /** Whether this run asked providers to keep nothing (PipelineOptions.zeroStorage). */
   zeroStorage?: boolean;
+  /** false when the run left out notes, tone and silences (PipelineOptions.notes); the
+   * formatters then measure no silences either. */
+  notes?: boolean;
 }
 
 /** One LLM chunk's coverage against the ASR. */

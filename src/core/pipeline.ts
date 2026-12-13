@@ -73,7 +73,7 @@ import { assignGlobalSpeakers } from "../diarize/consistency.js";
 import { splitMixedVoiceSegments } from "../diarize/split-mixed.js";
 import { identifySpeakersV2 } from "../diarize/identify2.js";
 import { resolveReasoner, resolveSecondReasoner } from "../providers/reasoner.js";
-import { finalizeSegments } from "../finalize/finalize.js";
+import { finalizeSegments, withoutNotes } from "../finalize/finalize.js";
 import { formatSrt, formatMarkdown, formatText, formatJson } from "../finalize/format.js";
 import { formatHtml } from "../finalize/html.js";
 import { summarizeTranscript } from "../finalize/summary.js";
@@ -231,7 +231,7 @@ export async function transcribe(opts: PipelineOptions): Promise<TranscriptResul
     );
   } else if (configChanged && prevSig) {
     logger.warn(
-      "options changed since last run (model / chunking / instructions / provider) — discarding cached intermediates",
+      "options changed since last run (model / chunking / instructions / provider, or a new offmute's transcription prompt) — discarding cached intermediates",
     );
   }
   const forceAll = options.force || inputChanged || configChanged;
@@ -1109,7 +1109,10 @@ export async function transcribe(opts: PipelineOptions): Promise<TranscriptResul
       `quality: ${degraded.map((q) => `chunk ${q.chunk} ${q.status}`).join(", ") || "all chunks ok"}${asrMissedSpeech ? " · the ASR missed most of the speech" : ""} · ${gapFilledWords} words filled from the ASR`,
     );
   }
-  const result: TranscriptResult = { segments: finalSegments, speakers, metadata };
+  const full: TranscriptResult = { segments: finalSegments, speakers, metadata };
+  // --no-notes changes what's shown, never what's transcribed: final.json keeps the notes,
+  // so turning them back on re-renders from the cache for nothing.
+  const result = options.notes ? full : withoutNotes(full);
   // The full result also lands in the cache so post-hoc tools (rename) can work
   // straight from the media path without the user having asked for --formats json.
   writeJson(`${options.intermediatesDir}/result.json`, result);

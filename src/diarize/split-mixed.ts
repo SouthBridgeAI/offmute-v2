@@ -113,9 +113,10 @@ export function splitMixedVoiceSegments(
   const out: AlignedSegment[] = [];
   let splits = 0;
   for (const seg of segments) {
+    const spoken = seg.words.filter((w) => !w.note).length;
     const matched = seg.words.filter((w) => w.matched).length;
     // Need real timing to reason about voices; short or poorly-aligned segments pass through.
-    if (seg.words.length < MIN_RUN_WORDS * 2 || matched < seg.words.length * 0.4) {
+    if (spoken < MIN_RUN_WORDS * 2 || matched < spoken * 0.4) {
       out.push(seg);
       continue;
     }

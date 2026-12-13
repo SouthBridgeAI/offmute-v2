@@ -9,6 +9,8 @@
  */
 import type { AlignedSegment } from "../align/aligner.js";
 import type { TimestampedUtterance, SpeakerInfo } from "../core/types.js";
+import { hasSpeech } from "../align/normalize.js";
+import { SOUND_SPEAKER } from "../transcribe/prompts.js";
 
 /** Overlap duration between [s1,e1] and [s2,e2]. */
 function overlap(s1: number, e1: number, s2: number, e2: number): number {
@@ -57,6 +59,30 @@ export function countTurnTransitions(
 /** Above this many alternations, two ASR clusters are conversation partners, not an over-split. */
 const MAX_MERGE_TRANSITIONS = 3;
 
+/** Speakers for lines that are only a note. A sound the model gave its Sound label belongs to
+ * no one (""); a person's own sound (a listener laughing) goes to the global speaker that the
+ * same label's speech in the same chunk went to: the model's labels hold only within a chunk. */
+function noteSpeakers(
+  notes: AlignedSegment[],
+  speech: AlignedSegment[],
+  relabeled: AlignedSegment[],
+): AlignedSegment[] {
+  const votes: Record<string, Record<string, number>> = {};
+  speech.forEach((s, i) => {
+    const tally = (votes[`${s.chunkIndex}|${s.speaker}`] ??= {});
+    const global = relabeled[i]!.speaker;
+    tally[global] = (tally[global] ?? 0) + 1;
+  });
+  const nameOf: Record<string, string> = {};
+  for (const s of relabeled) nameOf[s.speaker] = s.speakerName ?? s.speaker;
+  return notes.map((n) => {
+    const tally =
+      n.speaker === SOUND_SPEAKER ? undefined : votes[`${n.chunkIndex}|${n.speaker}`];
+    const best = tally ? Object.entries(tally).sort((a, b) => b[1] - a[1])[0]![0] : "";
+    return { ...n, speaker: best, speakerName: best ? nameOf[best]! : "" };
+  });
+}
+
 /** Assign globally-consistent speaker ids to aligned segments via ASR time overlap,
  * merging ASR speakers that the LLM consistently labels the same specific name/role
  * (handles ASR over-splitting, e.g. one presenter split into speaker_A + speaker_B).
@@ -67,8 +93,10 @@ export function assignGlobalSpeakers(
   opts: { hasDiarization?: boolean } = {},
 ): ConsistencyResult {
   const hasDiarization = opts.hasDiarization ?? true;
+  // Lines that are only a note (a laugh, typing, a door) aren't speech: they don't vote.
+  const speech = segments.filter((s) => hasSpeech(s.text));
   // For each segment, vote by overlap duration across ASR utterances.
-  const out = segments.map((seg) => ({ seg, asrSpeaker: "" }));
+  const out = speech.map((seg) => ({ seg, asrSpeaker: "" }));
   const labelVotes: Record<string, Record<string, number>> = {}; // asrSpeaker -> {llmLabel: count}
 
   const asrDuration: Record<string, number> = {}; // ASR speaker → talk duration (for ordering)
@@ -221,5 +249,15 @@ export function assignGlobalSpeakers(
     .filter((s) => s.talkTime > 0) // drop zero-duration artifacts
     .sort((a, b) => (b.talkTime ?? 0) - (a.talkTime ?? 0));
 
-  return { segments: updated, speakers, displayNames, llmLabelToAsr };
+  const notes = noteSpeakers(
+    segments.filter((s) => !hasSpeech(s.text)),
+    speech,
+    updated,
+  );
+  return {
+    segments: [...updated, ...notes].sort((a, b) => a.start - b.start),
+    speakers,
+    displayNames,
+    llmLabelToAsr,
+  };
 }

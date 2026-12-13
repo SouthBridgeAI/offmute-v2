@@ -1,8 +1,12 @@
 /**
  * LLM transcription prompt + response schema. Asks Gemini for diarized segments with
  * relative `mm:ss` timestamps (ipgu-style — coarse but good enough to validate span
- * and gate alignment), speaker labels, verbatim text, and tone tags.
+ * and gate alignment), speaker labels, verbatim text with [notes] for what isn't words
+ * (laughs, sounds, trailing off), and tone tags.
  */
+
+/** The speaker label the model gives a sound no one in particular made (typing, a door). */
+export const SOUND_SPEAKER = "Sound";
 
 export interface LlmSegmentRaw {
   speaker: string;
@@ -38,13 +42,14 @@ export const TRANSCRIPT_SCHEMA = {
           end: { type: "STRING", description: "Relative end time as mm:ss" },
           text: {
             type: "STRING",
-            description: "Verbatim transcribed words, including fillers and false starts",
+            description:
+              "Verbatim words, including fillers and false starts, with [notes] in square brackets where they happen: [laughs], [sighs], [trails off], [pause], [typing], [door closes], [inaudible]",
           },
           tone: {
             type: "ARRAY",
             items: { type: "STRING" },
             description:
-              "Tone tags ONLY when something clearly stands out (laughing, sarcastic, agitated, whispering). Empty array for normal speech — most segments.",
+              "How the line is said, as someone in the room would hear it (hesitant, joking, sarcastic, frustrated, excited, tired, amused, laughing): any segment whose delivery has some colour. Empty only for flat delivery. Never a note such as cut off or trails off: those go in the text.",
           },
         },
         required: ["speaker", "start", "end", "text"],
@@ -88,15 +93,33 @@ export function transcriptionPrompt(ctx: ChunkContext): string {
     "- start, end: relative timestamps as mm:ss, where 00:00 is the START of this audio chunk. They must be monotonic and span the full chunk.",
   );
   parts.push(
-    "- text: the verbatim words, including fillers (um, uh), false starts, and corrections. Do not paraphrase.",
+    "- text: the verbatim words, including fillers (um, uh), false starts, and corrections. Do not paraphrase. Inside the text, add notes in square brackets for what isn't words, at the point where it happens:",
   );
   parts.push(
-    '- tone: tags ONLY when the delivery clearly stands out — laughing, sarcastic, agitated, whispering, mock-serious, exasperated. Normal conversational speech (even confident/casual/curious speech) gets an EMPTY array. Most segments should have no tone tags; a tag should mean "a reader would want to know this".',
+    "    • sounds a person makes: [laughs], [chuckles], [sighs], [coughs], [clears throat]",
+  );
+  parts.push(
+    "    • how speech breaks off: [trails off] when a sentence is left unfinished, [cut off] when someone is interrupted mid-sentence, [pause] for a noticeable pause mid-sentence",
+  );
+  parts.push(
+    "    • sounds around the speech: [typing], [clicking], [door closes], [phone buzzes], [music], [dishes clatter], [background chatter]",
+  );
+  parts.push(
+    "    • [inaudible] for words you can't make out; [crosstalk] where people talk over each other and words are lost",
+  );
+  parts.push(
+    "  Notes are a few lowercase words. Never put spoken words inside brackets.",
+  );
+  parts.push(
+    `- A sound while nobody is speaking (typing, a door, the room laughing) gets its own segment whose text is only the note. Its speaker is the person who made it when you can tell (someone laughing at a joke), otherwise '${SOUND_SPEAKER}'. Silence needs no segment: offmute measures silences itself.`,
+  );
+  parts.push(
+    "- tone: how the line is said, as someone in the room would hear it: hesitant, unsure, thinking aloud, joking, teasing, sarcastic, deadpan, excited, frustrated, annoyed, impatient, tired, serious, emphatic, defensive, apologetic, warm, surprised, amused, whispering, laughing. Tag every segment whose delivery has some colour, which in a lively conversation is most of them. Leave it empty for flat delivery: never tag neutral, calm, explaining, casual or confident speech, or a question asked plainly. Tone is never a note: [cut off], [trails off] and [laughs] go in the text, where they happen.",
   );
   parts.push("");
   parts.push("Rules:");
   parts.push(
-    "- Cover the ENTIRE audio with no gaps. Timestamps must be monotonic non-decreasing.",
+    "- Cover the ENTIRE audio: every word from the first second to the last, with no skipped stretches. Timestamps must be monotonic non-decreasing.",
   );
   parts.push(
     "- Capture interruptions and overlapping talk as separate, adjacent segments even if times overlap.",
@@ -104,9 +127,7 @@ export function transcriptionPrompt(ctx: ChunkContext): string {
   parts.push(
     "- Listen for voice characteristics (pitch, accent, mic distance), not just content. Two people agreeing with each other are still two segments.",
   );
-  parts.push(
-    "- Do not invent content not present in the audio. If inaudible, write [inaudible].",
-  );
+  parts.push("- Do not invent content not present in the audio.");
   parts.push(
     "- Keep speaker labels consistent within this chunk; the same voice = same label.",
   );

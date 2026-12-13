@@ -121,8 +121,23 @@ A transcript that reads like a person took minutes, timed like a machine kept th
 and I study how the economics of building, scaling, and designing companies are changing with AI.
 ```
 
-Same-speaker runs merge into readable paragraphs; tone shows up only when it matters
-(_(laughing)_, _(sarcastic)_) instead of decorating every line. One file by default; five formats
+Same-speaker runs merge into readable paragraphs, and tone shows up when it matters (_(amused)_,
+_(sarcastic)_). Notes in square brackets mark what isn't words, where it happens: a laugh, a sigh,
+someone trailing off or cut off, typing, a door, a phone. Five seconds or more with nothing heard
+gets a line of its own, measured from the clock:
+
+```markdown
+`[00:21]` **Speaker A:** I think so, but the timing overlaps with the launch, and if we wanted to
+know for sure we would have _[trails off]_
+
+`[00:26]` _[silence, 13 s]_
+
+`[00:39]` _[door closes]_
+
+`[00:46]` **Speaker B:** _(apologetic)_ Sorry, someone just came in. Where were we?
+```
+
+They're on by default; `--no-notes` leaves only what was said. One file by default; five formats
 when you want them:
 
 | format           | what it's for                                                                            |
@@ -131,7 +146,7 @@ when you want them:
 | `srt`            | subtitles — cue width capped, timing word-accurate, drop straight onto the video         |
 | `html`           | one self-contained shareable page — speaker colors, click-to-copy timestamps, no JS deps |
 | `txt`            | plain text for grepping and piping                                                       |
-| `json`           | every segment with `start`/`end`, speaker, tone, confidence, word-level timings          |
+| `json`           | every segment with `start`/`end`, speaker, tone, confidence, word-level timings, notes   |
 
 Add `--summary` for a `meeting.summary.md` with the TL;DR, decisions, and action items.
 
@@ -278,6 +293,7 @@ offmute-v2 <inputs...> [options]  # transcribe files, or every recording in a fo
 | `--level <1\|2\|3>`                     | `3`                   | 1 separation · 2 anonymous-consistent · 3 **verified names**                     |
 | `--identify <mode>`                     | `dual`                | two reasoners + adjudication · `single`                                          |
 | `--md-style <s>`                        | `merged`              | merged paragraphs · `turns` for one block per turn                               |
+| `--no-notes`                            | notes and tone on     | only what was said: no `[laughs]`, `[typing]`, silences or tone                  |
 | `--chunk-seconds` / `--overlap-seconds` | `600` / `60`          | chunking                                                                         |
 | `--force`                               | –                     | ignore caches and recompute                                                      |
 | `-i <dir>`                              | OS temp, per input    | cache location (printed each run); with several files, one folder per file in it |
@@ -319,6 +335,11 @@ coverage check redoing a chunk, the names, and the files written. Every pipeline
 individually — bring your own pipeline if you like. A browser build of the pure fusion core
 ships as `offmute-v2/browser` (fetch providers + optional ffmpeg.wasm).
 
+Notes stay in `text` where they happen (`"so we [laughs] ship it"`) and sit among the `words`
+with `note: true` and the time of the word before them. A sound no one in particular made is a
+segment of its own with `speaker: ""`. Silences aren't segments: the Markdown, text and HTML
+formatters measure them from the gaps.
+
 ## What can go wrong (honestly)
 
 - **Two similar voices, nobody says a name** → you get correct turn-taking with `Speaker A/B`
@@ -333,6 +354,10 @@ ships as `offmute-v2/browser` (fetch providers + optional ffmpeg.wasm).
 - **A language the ASR mishears** → AssemblyAI now detects each file's language, but if the ASR
   still hears almost nothing, offmute says so and times the lines from the LLM alone;
   `--language ko` (or `ml`, `hi`, …) pins the language.
+- **Notes are the model's ear** — on recorded meetings it marked about two laughs in three on close
+  microphones and half in a loud room, and nearly every laugh it marked was real. Silences are
+  measured, not heard: a gap of 5 s or more in what offmute transcribed, right to about a second,
+  so a short mumble offmute couldn't place in time can sit inside one.
 
 ## Requirements
 

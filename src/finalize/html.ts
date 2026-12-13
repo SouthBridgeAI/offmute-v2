@@ -1,11 +1,13 @@
 /**
  * HTML output: one self-contained file (no JS frameworks, no network) — the
  * shareable "here's the meeting" artifact. Speaker-colored merged paragraphs,
- * sticky legend, tone as subtle badges, click a timestamp to copy it.
+ * sticky legend, tone as subtle badges, notes, sounds and silences in muted italics,
+ * click a timestamp to copy it.
  */
-import type { Segment, TranscriptResult } from "../core/types.js";
+import type { TranscriptResult } from "../core/types.js";
 import { formatDuration } from "../utils/time.js";
-import { compactTime } from "./format.js";
+import { compactTime, silenceNote, transcriptLines } from "./format.js";
+import { hasSpeech, NOTE } from "../align/normalize.js";
 
 const PALETTE = [
   "#2563eb",
@@ -27,17 +29,6 @@ const esc = (s: string) =>
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 
-function groupBySpeaker(segments: Segment[]): Segment[][] {
-  const groups: Segment[][] = [];
-  for (const seg of segments) {
-    const last = groups[groups.length - 1];
-    const key = (s: Segment) => s.speakerName || s.speaker;
-    if (last && key(last[0]!) === key(seg)) last.push(seg);
-    else groups.push([seg]);
-  }
-  return groups;
-}
-
 export function formatHtml(
   result: TranscriptResult,
   opts: { title?: string } = {},
@@ -57,12 +48,16 @@ export function formatHtml(
     })
     .join("");
 
-  const paragraphs = groupBySpeaker(result.segments)
-    .map((group) => {
-      const first = group[0]!;
-      const name = first.speakerName || first.speaker;
+  const paragraphs = transcriptLines(result, true)
+    .map((line) => {
+      const at = `<time data-t="${compactTime(line.start)}" title="click to copy">${compactTime(line.start)}</time>`;
+      if (line.kind !== "speech") {
+        const note = line.kind === "sound" ? line.text : silenceNote(line.seconds);
+        return `<div class="aside">${at} <em class="note">${esc(note)}</em></div>`;
+      }
+      const name = line.name;
       let lastTone = "";
-      const body = group
+      const body = line.segments
         .map((s) => {
           const toneStr = s.tone?.length ? s.tone.join(", ") : "";
           const badge =
@@ -70,11 +65,11 @@ export function formatHtml(
               ? `<em class="tone">${esc(toneStr)}</em> `
               : "";
           lastTone = toneStr;
-          return `${badge}${esc(s.text)}`;
+          return `${badge}${esc(s.text).replace(NOTE, '<em class="note">$&</em>')}`;
         })
         .join(" ");
       return `<div class="turn" style="border-color:${color(name)}">
-  <div class="meta"><b style="color:${color(name)}">${esc(name)}</b><time data-t="${compactTime(first.start)}" title="click to copy">${compactTime(first.start)}</time></div>
+  <div class="meta"><b style="color:${color(name)}">${esc(name)}</b>${at}</div>
   <p>${body}</p>
 </div>`;
     })
@@ -107,11 +102,14 @@ header.legend{position:sticky;top:0;background:var(--bg);padding:.6rem 0;border-
 .turn time:hover{text-decoration:underline}
 .turn p{margin:.25rem 0 0}
 .tone{background:var(--chip);color:var(--muted);border-radius:.5rem;padding:0 .45rem;font-size:.75rem;font-style:italic;white-space:nowrap}
+.note{color:var(--muted);font-style:italic}
+.aside{margin:1.1rem 0 1.1rem calc(1rem + 3px);font-size:.9rem}
+.aside time{color:var(--muted);font-family:ui-monospace,Menlo,monospace;font-size:.78rem;cursor:pointer;margin-right:.4rem}
 footer{margin-top:3rem;color:var(--muted);font-size:.8rem;border-top:1px solid var(--line);padding-top:1rem}
 </style>
 <main>
 <h1>${esc(title)}</h1>
-<div class="sub">${formatDuration(m.duration)} · ${result.speakers.length} speakers · ${result.segments.length} turns</div>
+<div class="sub">${formatDuration(m.duration)} · ${result.speakers.length} speakers · ${result.segments.filter((s) => hasSpeech(s.text)).length} turns</div>
 <header class="legend">${legend}</header>
 ${paragraphs}
 <footer>${footer}</footer>

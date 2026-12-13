@@ -50,7 +50,8 @@ function buildTranscriptExcerpt(
       "",
       "FULL TRANSCRIPT (in order):",
     ];
-    for (const s of segments) parts.push(`[${s.speaker}] ${s.text}`);
+    // A sound no one in particular made ("[door closes]") has no speaker to show.
+    for (const s of segments) parts.push(s.speaker ? `[${s.speaker}] ${s.text}` : s.text);
     return parts.join("\n");
   }
 
