@@ -9,8 +9,9 @@ import { compactTime } from "./format.js";
 
 export function summaryPrompt(result: TranscriptResult, instructions?: string): string {
   const lines = result.segments.map((s) => {
+    // A sound no one in particular made ("[door closes]") has no speaker.
     const name = s.speakerName || s.speaker;
-    return `[${compactTime(s.start)}] ${name}: ${s.text}`;
+    return `[${compactTime(s.start)}] ${name ? `${name}: ` : ""}${s.text}`;
   });
   return `Below is a diarized meeting transcript. Write a summary in clean markdown with these sections (omit a section entirely if there is nothing for it):
 

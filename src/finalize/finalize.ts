@@ -8,7 +8,7 @@
  */
 import type { AlignedSegment } from "../align/aligner.js";
 import type { Segment } from "../core/types.js";
-import { tokenize } from "../align/normalize.js";
+import { hasSpeech, textTokens, tokenize } from "../align/normalize.js";
 
 const MIN_DUR = 0.5;
 const OVERLAP_GAP = 0.05; // 50ms gap between adjacent blocks
@@ -17,7 +17,8 @@ const OVERLAP_GAP = 0.05; // 50ms gap between adjacent blocks
 function textSimilarity(a: string, b: string): number {
   const ta = new Set(tokenize(a).map((t) => t.norm));
   const tb = new Set(tokenize(b).map((t) => t.norm));
-  if (ta.size === 0 && tb.size === 0) return 1;
+  // Lines with no spoken words (only a note like "[typing]") match only the same note.
+  if (ta.size === 0 && tb.size === 0) return a.trim() === b.trim() ? 1 : 0;
   if (ta.size === 0 || tb.size === 0) return 0;
   let inter = 0;
   for (const t of ta) if (tb.has(t)) inter++;
@@ -112,17 +113,20 @@ export function trimSeamOverlaps(segments: AlignedSegment[]): AlignedSegment[] {
   for (const seg of sorted) {
     const prevIdx = lastIdxBySpeaker.get(seg.speaker);
     const prev = prevIdx !== undefined ? out[prevIdx] : undefined;
-    if (prev && prev.words?.length && seg.words?.length) {
-      const prevWin = Math.min(SEAM_WINDOW, prev.words.length);
-      const prevToks = prev.words
-        .slice(-prevWin)
-        .map((w) => tokenize(w.text)[0]?.norm ?? "");
-      const segToks = seg.words
+    // Only spoken words are compared; a note goes or stays with the words around it.
+    const prevSpoken = (prev?.words ?? []).flatMap((w, idx) => (w.note ? [] : [idx]));
+    const segSpoken = (seg.words ?? []).filter((w) => !w.note);
+    if (prev && prevSpoken.length && segSpoken.length) {
+      const prevWin = Math.min(SEAM_WINDOW, prevSpoken.length);
+      const prevToks = prevSpoken
+        .slice(prevSpoken.length - prevWin)
+        .map((idx) => tokenize(prev.words[idx]!.text)[0]?.norm ?? "");
+      const segToks = segSpoken
         .slice(0, SEAM_WINDOW)
         .map((w) => tokenize(w.text)[0]?.norm ?? "");
       const hit = suffixPrefixOverlap(prevToks, segToks);
       if (hit) {
-        const trimFrom = prev.words.length - prevWin + hit.aStart;
+        const trimFrom = prevSpoken[prevSpoken.length - prevWin + hit.aStart]!;
         const kept = prev.words.slice(0, trimFrom);
         if (kept.length === 0) {
           out[prevIdx!] = null; // earlier copy entirely re-covered
@@ -209,16 +213,25 @@ export function clampAndFix(segments: Segment[]): Segment[] {
   return fixOverlaps(segments);
 }
 
-/** Convert aligned+consistent segments into the final Segment list (renumbered, deduped,
- * clamped). Segments are dropped only when they have no text: a one-word interjection the
- * aligner could only place at a point in time is still something somebody said. */
-export function finalizeSegments(segments: AlignedSegment[]): Segment[] {
-  const deduped = dedupSegments(trimSeamOverlaps(segments)).filter(
-    (s) => s.text.trim().length > 0,
-  );
+/** A line holding only the model's own silence note: silences between turns are measured
+ * from the clock instead (format.ts), so these placeholders go. */
+const SILENCE_NOTE = /^\[(?:long |short )?(?:silence|pause|quiet|no speech)\b[^\]]*\]$/i;
 
-  const out: Segment[] = deduped.map((s, i) => ({
-    id: i + 1,
+/** Convert aligned+consistent segments into the final Segment list (renumbered, deduped,
+ * clamped). Segments are dropped only when they have no text or hold only a silence note:
+ * a one-word interjection the aligner could only place at a point in time is still
+ * something somebody said. */
+export function finalizeSegments(segments: AlignedSegment[]): Segment[] {
+  const deduped = dedupSegments(trimSeamOverlaps(segments)).filter((s) => {
+    const items = textTokens(s.text);
+    return (
+      s.text.trim().length > 0 &&
+      !(items.length && items.every((t) => t.note && SILENCE_NOTE.test(t.original)))
+    );
+  });
+
+  const out: Segment[] = deduped.map((s) => ({
+    id: 0,
     start: s.start,
     end: s.end,
     speaker: s.speaker,
@@ -232,5 +245,14 @@ export function finalizeSegments(segments: AlignedSegment[]): Segment[] {
     words: s.words,
   }));
 
-  return clampAndFix(out);
+  // A line that is only a note (a door closing, typing) keeps its own moment and length:
+  // fixing overlaps against it would move somebody's words. It has no words, so no tone
+  // either ("(laughing) [laughs]" says it twice).
+  const speech = clampAndFix(out.filter((s) => hasSpeech(s.text)));
+  const notes = out
+    .filter((s) => !hasSpeech(s.text))
+    .map((s) => ({ ...s, tone: [], end: Math.max(s.end, s.start + MIN_DUR) }));
+  return [...speech, ...notes]
+    .sort((a, b) => a.start - b.start)
+    .map((s, i) => ({ ...s, id: i + 1 }));
 }

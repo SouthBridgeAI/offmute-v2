@@ -13,7 +13,13 @@ export interface Token {
   original: string;
   /** Normalized form used for matching (lowercase, no surrounding punctuation). */
   norm: string;
+  /** A note ("[laughs]", "[door closes]"), not a spoken word: never matched or counted as speech. */
+  note?: true;
 }
+
+/** A note in a transcript's text: a few words in square brackets ("[laughs]", "[trails off]",
+ * "[typing]"). It marks something that isn't speech. */
+export const NOTE = /\[[^\][\n]+\]/g;
 
 /** Lowercase, NFKC, curly apostrophes straightened; surrounding punctuation stripped while
  * internal apostrophes/hyphens are kept. Combining marks count as part of the word: a
@@ -28,15 +34,29 @@ export function normalizeWord(word: string): string {
     .replace(/^'+|'+$/g, "");
 }
 
-/** Tokenize text into matchable tokens. Drops tokens that normalize to empty. */
-export function tokenize(text: string): Token[] {
+/** Text → its spoken words and its notes, in order. A note stays whole ("[door closes]");
+ * words that normalize to empty (a dash, an ellipsis) and stray brackets are dropped. */
+export function textTokens(text: string): Token[] {
   const out: Token[] = [];
-  for (const raw of text.split(/\s+/)) {
-    if (!raw) continue;
+  for (const [raw] of text.matchAll(/\[[^\][\n]+\]|[^\s[\]]+/g)) {
+    if (raw.startsWith("[")) {
+      out.push({ original: raw, norm: "", note: true });
+      continue;
+    }
     const norm = normalizeWord(raw);
     if (norm) out.push({ original: raw, norm });
   }
   return out;
+}
+
+/** Tokenize text into matchable spoken words: notes are left out. */
+export function tokenize(text: string): Token[] {
+  return textTokens(text).filter((t) => !t.note);
+}
+
+/** Whether text holds any spoken word, as opposed to only notes ("[typing]") or nothing. */
+export function hasSpeech(text: string): boolean {
+  return tokenize(text).length > 0;
 }
 
 /** Quick fuzzy equality: equal, or equal after stripping a trailing 's' / minor edits. */

@@ -231,7 +231,7 @@ export async function transcribe(opts: PipelineOptions): Promise<TranscriptResul
     );
   } else if (configChanged && prevSig) {
     logger.warn(
-      "options changed since last run (model / chunking / instructions / provider) — discarding cached intermediates",
+      "options changed since last run (model / chunking / instructions / provider, or a new offmute's transcription prompt) — discarding cached intermediates",
     );
   }
   const forceAll = options.force || inputChanged || configChanged;

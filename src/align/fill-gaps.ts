@@ -9,7 +9,7 @@
  */
 import type { AlignedSegment } from "./aligner.js";
 import type { TimestampedWord, TimestampedUtterance } from "../core/types.js";
-import { normalizeWord, tokenize } from "./normalize.js";
+import { hasSpeech, normalizeWord, tokenize } from "./normalize.js";
 
 const MIN_GAP_SEC = 0.8; // only fill gaps at least this wide
 const MIN_WORDS = 1; // fill if at least this many ASR words in the gap
@@ -59,18 +59,21 @@ export function fillAsrGaps(
   if (!asrWords.length) return segments;
   const sorted = [...segments].sort((a, b) => a.start - b.start);
   const utts = [...asrUtterances].sort((a, b) => a.start - b.start);
+  // A line that is only a note ("[typing]", a placeholder "[silence]") isn't speech: the
+  // time it claims must not hide words the ASR heard there.
+  const speech = sorted.filter((s) => hasSpeech(s.text));
 
   // Uncovered ranges: before the first segment, between segments (measured against the
   // running max end, so a short segment nested inside a long one can't open a phantom
   // gap), and after the last segment. Trailing silence has no ASR words, so the trailing
   // range only ever fills real speech — e.g. a final chunk the LLM truncated.
   const ranges: Array<[number, number, AlignedSegment | undefined]> = [];
-  if (!sorted.length) {
+  if (!speech.length) {
     ranges.push([0, Infinity, undefined]);
   } else {
-    if (sorted[0]!.start > 0) ranges.push([0, sorted[0]!.start, sorted[0]]);
-    let coveredTo = sorted[0]!.end;
-    for (const next of sorted.slice(1)) {
+    if (speech[0]!.start > 0) ranges.push([0, speech[0]!.start, speech[0]]);
+    let coveredTo = speech[0]!.end;
+    for (const next of speech.slice(1)) {
       if (next.start > coveredTo) ranges.push([coveredTo, next.start, next]);
       coveredTo = Math.max(coveredTo, next.end);
     }

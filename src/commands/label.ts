@@ -9,6 +9,7 @@ import { basename } from "node:path";
 import { createInterface } from "node:readline/promises";
 import type { Segment, SpeakerInfo, TranscriptResult } from "../core/types.js";
 import { compactTime } from "../finalize/format.js";
+import { hasSpeech } from "../align/normalize.js";
 import { formatDuration } from "../utils/time.js";
 import { applyNames, saveRenamed, type RenameTarget } from "./rename.js";
 
@@ -56,23 +57,24 @@ export function speakerSamples(
   n = 3,
 ): SpeakerSample[] {
   const segs = result.segments;
+  // Samples and their context are things people said, not lines that are only a note.
   const picked = segs
     .map((seg, i) => ({ seg, i }))
-    .filter(({ seg }) => seg.speaker === speakerId)
+    .filter(({ seg }) => seg.speaker === speakerId && hasSpeech(seg.text))
     .sort((a, b) => b.seg.text.length - a.seg.text.length)
     .slice(0, n)
     .sort((a, b) => a.i - b.i);
   return picked.map(({ seg, i }) => {
     let before: SampleLine | undefined;
     for (let j = i - 1; j >= 0 && seg.start - segs[j]!.end <= CONTEXT_SEC; j--) {
-      if (segs[j]!.speaker !== speakerId) {
+      if (segs[j]!.speaker !== speakerId && hasSpeech(segs[j]!.text)) {
         before = lineOf(segs[j]!, j);
         break;
       }
     }
     let after: SampleLine | undefined;
     for (let j = i + 1; j < segs.length && segs[j]!.start - seg.end <= CONTEXT_SEC; j++) {
-      if (segs[j]!.speaker !== speakerId) {
+      if (segs[j]!.speaker !== speakerId && hasSpeech(segs[j]!.text)) {
         after = lineOf(segs[j]!, j);
         break;
       }

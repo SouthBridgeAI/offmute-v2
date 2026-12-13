@@ -10,7 +10,7 @@
  */
 import type { ParsedLlmSegment } from "../transcribe/llm-transcribe.js";
 import type { TimestampedWord } from "../core/types.js";
-import { normalizeWord, tokenize } from "./normalize.js";
+import { normalizeWord, textTokens, type Token } from "./normalize.js";
 import { alignWords, type AlignOp } from "./edit-distance.js";
 
 export interface AlignedWord {
@@ -18,6 +18,8 @@ export interface AlignedWord {
   start: number;
   end: number;
   matched: boolean;
+  /** A note ("[laughs]") kept in its place among the words; never matched against the ASR. */
+  note?: true;
 }
 
 export interface AlignedSegment {
@@ -32,6 +34,8 @@ export interface AlignedSegment {
   timingSource: "aligned" | "interpolated" | "coarse" | "timestamped";
   words: AlignedWord[];
   sourceIndex: number;
+  /** The LLM chunk the segment came from (its speaker labels are only consistent within it). */
+  chunkIndex?: number;
 }
 
 export interface AlignOptions {
@@ -154,20 +158,22 @@ export function alignSegments(
     .map((s, i) => ({ s, i }))
     .sort((a, b) => a.s.startSec - b.s.startSec);
 
-  // Build flat LLM token stream + per-segment token ranges.
+  // Build flat LLM token stream (spoken words only: notes aren't speech) + per-segment
+  // token ranges, keeping each segment's notes to put back among its timed words.
   const flat: LlmTok[] = [];
-  const segRanges: { src: number; start: number; end: number }[] = [];
+  const segRanges: { src: number; start: number; end: number; items: Token[] }[] = [];
   for (const { s, i } of sorted) {
-    const toks = tokenize(s.text);
+    const items = textTokens(s.text);
     const start = flat.length;
     // A segment's words can only be in the audio it was transcribed from.
     const window =
       s.chunkStart !== undefined && s.chunkEnd !== undefined
         ? { lo: s.chunkStart - WINDOW_SLACK_SEC, hi: s.chunkEnd + WINDOW_SLACK_SEC }
         : undefined;
-    for (const t of toks)
-      flat.push({ original: t.original, norm: t.norm, segIdx: i, window });
-    segRanges.push({ src: i, start, end: flat.length });
+    for (const t of items) {
+      if (!t.note) flat.push({ original: t.original, norm: t.norm, segIdx: i, window });
+    }
+    segRanges.push({ src: i, start, end: flat.length, items });
   }
 
   if (flat.length === 0 || asrWords.length === 0) {
@@ -181,6 +187,7 @@ export function alignSegments(
       timingSource: "coarse" as const,
       words: [],
       sourceIndex: i,
+      chunkIndex: s.chunkIndex,
     }));
   }
 
@@ -279,7 +286,7 @@ export function alignSegments(
     // times stay inside it; other words stay inside the segment's (possibly narrowed) span.
     const step = timingSource === "coarse" && tokenCount ? (end - start) / tokenCount : 0;
     const inside = (x: number) => Math.min(Math.max(x, start), end);
-    const words: AlignedWord[] = segTimes.map((t, idx) =>
+    const spoken: AlignedWord[] = segTimes.map((t, idx) =>
       timingSource === "coarse"
         ? {
             text: flat[range.start + idx]!.original,
@@ -294,6 +301,18 @@ export function alignSegments(
             matched: t.matched,
           },
     );
+    // Each note goes back where it was in the text, at the moment the word before it ends
+    // (or the segment starts), so splitting the segment or cutting SRT cues keeps it there.
+    const words: AlignedWord[] = [];
+    let next = 0;
+    for (const item of range.items) {
+      if (!item.note) {
+        words.push(spoken[next++]!);
+        continue;
+      }
+      const at = words.length ? words[words.length - 1]!.end : start;
+      words.push({ text: item.original, start: at, end: at, matched: false, note: true });
+    }
 
     out.push({
       speaker: s.speaker,
@@ -305,6 +324,7 @@ export function alignSegments(
       timingSource,
       words,
       sourceIndex: i,
+      chunkIndex: s.chunkIndex,
     });
   }
 

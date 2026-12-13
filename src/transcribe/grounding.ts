@@ -15,6 +15,7 @@
  */
 import type { TimestampedWord } from "../core/types.js";
 import type { ParsedLlmSegment } from "./llm-transcribe.js";
+import { NOTE } from "../align/normalize.js";
 
 /** Below this share of LLM content tokens corroborated by ASR, the text is ungrounded. */
 export const MIN_GROUNDED_PRECISION = 0.3;
@@ -67,9 +68,9 @@ export function chunkGrounding(
   end: number,
 ): ChunkGrounding {
   const asrInRange = asrWords.filter((w) => w.start >= start && w.start < end);
-  // Bracketed annotations ([inaudible], [music]) are the LLM's notes, not claimed speech.
+  // Notes ([inaudible], [music]) are the LLM's, not claimed speech.
   const llmWords = segments
-    .map((s) => s.text.replace(/\[[^\]]*\]/g, " "))
+    .map((s) => s.text.replace(NOTE, " "))
     .join(" ")
     .split(/\s+/)
     .filter(Boolean);

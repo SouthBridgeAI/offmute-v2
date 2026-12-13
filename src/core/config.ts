@@ -7,6 +7,7 @@
 import type { ChunkPlan } from "./types.js";
 import type { ProgressListener } from "./progress.js";
 import { DEFAULT_TRANSCRIBE_MODEL } from "./models.js";
+import { TRANSCRIPT_SCHEMA, transcriptionPrompt } from "../transcribe/prompts.js";
 import { createHash } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
 import { statSync } from "node:fs";
@@ -284,6 +285,9 @@ export function inputSignature(input: string): string {
  * they never reach the describe / transcribe / ASR stages, and the identify stage keys
  * its own cache on them (`identified.json` → `config`). Including them here made a
  * naming-only change (e.g. `--reasoner claude-sonnet-4-5`) re-transcribe everything.
+ *
+ * What offmute asks the model is in it too: a new prompt (a new offmute version) transcribes
+ * a cached file again rather than mixing chunks written for the old prompt with new ones.
  */
 export function configSignature(o: PipelineOptions): string {
   const relevant = {
@@ -294,6 +298,10 @@ export function configSignature(o: PipelineOptions): string {
     screenshotCount: o.screenshotCount ?? 6,
     diarizationLevel: o.diarizationLevel ?? 3,
     timestampedProvider: o.timestampedProvider ?? "assemblyai",
+    prompt: createHash("sha1")
+      .update(transcriptionPrompt({ index: 1, total: 1 }))
+      .update(JSON.stringify(TRANSCRIPT_SCHEMA))
+      .digest("hex"),
   };
   return createHash("sha1").update(JSON.stringify(relevant)).digest("hex");
 }
