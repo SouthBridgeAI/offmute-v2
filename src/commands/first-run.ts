@@ -12,6 +12,8 @@ import { DEFAULT_TRANSCRIBE_MODEL, PRO_TRANSCRIBE_MODEL } from "../core/models.j
 
 /** What a version changed for someone upgrading, shown on its first run. */
 const WHATS_NEW: Record<string, string> = {
+  "0.6.0":
+    "transcribes with gemini-helium, Google's successor to Hydrogen: as accurate, a fifth faster, cheaper on long meetings; --pro runs gemini-4-carbon, as Google retired Argon",
   "0.5.0":
     "transcripts mark what isn't words again: laughs, sighs, people trailing off, typing, a door, and silences of 5 s or more (--no-notes leaves them out)",
   "0.4.0":

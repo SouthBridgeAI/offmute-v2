@@ -7,7 +7,7 @@
  */
 import type { LlmUsageRecord } from "../providers/llm-log.js";
 
-export const PRICES_AS_OF = "2026-11-17";
+export const PRICES_AS_OF = "2026-12-20";
 
 /** USD per 1M tokens. `audioIn` falls back to `textIn` when a model prices uniformly.
  * Output prices cover thinking tokens, which are billed as output. */
@@ -24,9 +24,13 @@ interface DatedPrice {
   then: ModelPrice;
 }
 
-// Gemini: ai.google.dev/gemini-api/docs/pricing, standard tier, read 2026-11-17.
+// Gemini: aistudio.google.com/docs/pricing, standard tier; Gemini 4 read 2026-11-17, Helium
+// and Neon 2026-12-20.
 const MODEL_PRICES: Record<string, ModelPrice | DatedPrice> = {
+  "gemini-helium": { textIn: 1.5, out: 7.5 },
   "gemini-4-hydrogen": { textIn: 1.5, out: 7.5 },
+  "gemini-4-neon": { textIn: 3.0, out: 15.0 },
+  // Deprecated 2026-12-15: existing projects' requests run on gemini-4-carbon at its rates.
   "gemini-4-argon": {
     until: "2026-11-30",
     price: { textIn: 2.0, out: 10.0 },
@@ -89,9 +93,10 @@ const ASR_HOURLY: Record<string, number> = {
 };
 
 /** Audio tokens billed per second of audio: measured 2026-11-17 on 10-minute chunks,
- * 25/s on Gemini 3.x (≈15.0k tokens) and 32/s on Gemini 4 (≈19.2k tokens). */
+ * 25/s on Gemini 3.x (≈15.0k tokens) and 32/s on Gemini 4 (≈19.2k tokens); Helium counts
+ * audio as Gemini 4 does (measured 2026-12-20). */
 export function audioTokensPerSec(model: string): number {
-  return model.startsWith("gemini-4") ? 32 : 25;
+  return model.startsWith("gemini-4") || model.startsWith("gemini-helium") ? 32 : 25;
 }
 
 /** Price for a model on a date: an exact id, else the longest id it starts with (dated and
