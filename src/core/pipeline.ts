@@ -71,6 +71,10 @@ import { alignSegments, toAsrClock, type AlignedSegment } from "../align/aligner
 import { fillAsrGaps } from "../align/fill-gaps.js";
 import { assignGlobalSpeakers } from "../diarize/consistency.js";
 import { splitMixedVoiceSegments } from "../diarize/split-mixed.js";
+import {
+  linkLabelsAcrossChunks,
+  separateMergedVoices,
+} from "../diarize/merged-voices.js";
 import { identifySpeakersV2 } from "../diarize/identify2.js";
 import { resolveReasoner, resolveSecondReasoner } from "../providers/reasoner.js";
 import { finalizeSegments, withoutNotes } from "../finalize/finalize.js";
@@ -819,6 +823,9 @@ export async function transcribe(opts: PipelineOptions): Promise<TranscriptResul
   // clock: a chunk whose clock ran early lost its opening lines as "overlap".
   allLlmSegments = toAsrClock(allLlmSegments, timingWords);
   const beforePart = allLlmSegments.length;
+  // Before the later chunk's copy of each shared minute goes: the same words under two
+  // chunks' labels make them one person, for splitting voices the ASR merged (below).
+  const labelLinks = linkLabelsAcrossChunks(allLlmSegments);
   allLlmSegments = partitionByOwnership(allLlmSegments);
   if (beforePart !== allLlmSegments.length) {
     logger.info(
@@ -902,15 +909,30 @@ export async function transcribe(opts: PipelineOptions): Promise<TranscriptResul
     }
   }
 
-  // ---------- 5.6 SPLIT MIXED-VOICE SEGMENTS ----------
-  // LLM mega-segments can bundle several people's speech under one label; word-level
-  // ASR timing exposes the voice boundaries, so split there before consistency votes.
+  // ---------- 5.6 VOICES THE ASR MERGED, THEN MIXED-VOICE SEGMENTS ----------
+  // When the diarizer heard two people as one voice, the LLM's labels inside it take turns
+  // like a conversation: split that voice back into its people (merged-voices.ts), so the
+  // steps below see one voice per person. The ASR's own result is left as it was.
+  let voiceUtterances = asrResult?.utterances ?? [];
   if (
     asrResult &&
     (asrResult.hasDiarization ?? true) &&
     (has(passes, "align") || has(passes, "consistency"))
   ) {
-    aligned = splitMixedVoiceSegments(aligned, asrResult.utterances);
+    const separation = separateMergedVoices(aligned, voiceUtterances, labelLinks);
+    voiceUtterances = separation.utterances;
+    for (const v of separation.separated) {
+      logger.info(
+        `${v.voice} held ${Object.keys(v.parts).length} people by the transcript's labels: split into ${Object.entries(
+          v.parts,
+        )
+          .map(([id, words]) => `${id} (${words} words)`)
+          .join(", ")}`,
+      );
+    }
+    // LLM mega-segments can bundle several people's speech under one label; word-level
+    // ASR timing exposes the voice boundaries, so split there before consistency votes.
+    aligned = splitMixedVoiceSegments(aligned, voiceUtterances);
   }
 
   // ---------- 6. CONSISTENCY ----------
@@ -920,7 +942,7 @@ export async function transcribe(opts: PipelineOptions): Promise<TranscriptResul
   if (has(passes, "consistency") && (asrResult || tsProvider === "none")) {
     logger.info("=== consistency ===");
     emit({ type: "stage", stage: "speakers", state: "start" });
-    const cons = assignGlobalSpeakers(aligned, asrResult?.utterances ?? [], {
+    const cons = assignGlobalSpeakers(aligned, voiceUtterances, {
       hasDiarization: asrResult ? (asrResult.hasDiarization ?? true) : false,
     });
     segments = cons.segments;
