@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, extname, join, basename, resolve } from "node:path";
 import { transcribe, preflight, estimateRun } from "./core/pipeline.js";
-import { PRO_TRANSCRIBE_MODEL } from "./core/models.js";
+import { DEFAULT_TRANSCRIBE_MODEL, PRO_TRANSCRIBE_MODEL } from "./core/models.js";
 import type { DoneEvent, PlanEvent } from "./core/progress.js";
 import {
   deriveIntermediatesDir,
@@ -515,7 +515,10 @@ function addTranscribeOptions(cmd: Command): Command {
       "speaker naming: dual (two reasoners, default) | single",
       "dual",
     )
-    .option("--model <name>", "override transcription model (default gemini-4-hydrogen)")
+    .option(
+      "--model <name>",
+      `override transcription model (default ${DEFAULT_TRANSCRIBE_MODEL})`,
+    )
     .addOption(
       new Option(
         "--pro",
@@ -614,7 +617,10 @@ program
   )
   .option("--level <1|2|3>", "diarization level", "3")
   .option("--identify <mode>", "speaker naming: dual | single", "dual")
-  .option("--model <name>", "override transcription model (default gemini-4-hydrogen)")
+  .option(
+    "--model <name>",
+    `override transcription model (default ${DEFAULT_TRANSCRIBE_MODEL})`,
+  )
   .addOption(
     new Option(
       "--pro",

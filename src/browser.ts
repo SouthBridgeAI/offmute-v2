@@ -59,7 +59,7 @@ export interface TranscribeBrowserOptions {
   assemblyaiApiKey: string;
   /** Audio file extension for MIME detection (default "flac"). */
   audioExt?: string;
-  /** Transcription model (default gemini-4-hydrogen, as the CLI). */
+  /** Transcription model (default DEFAULT_TRANSCRIBE_MODEL, as the CLI). */
   model?: string;
   /** Ask providers to keep nothing (default true), as PipelineOptions.zeroStorage. */
   zeroStorage?: boolean;

@@ -226,8 +226,10 @@ An honest tool tells you what it's about to spend:
 - **lifetime accounting** — `offmute-v2 stats` shows hours processed, characters produced, and
   cost by model, accumulated in `~/.offmute`
 
-Typical numbers: a 30-minute meeting on the default model, `gemini-4-hydrogen`, runs
-≈ **$0.40–0.80**, thinking tokens included. `--pro` uses `gemini-4-carbon`, which marked the
+Typical numbers: a 30-minute meeting on the default model, `gemini-helium`, runs
+≈ **$0.30–0.45**, AssemblyAI and thinking tokens included; `gemini-4-hydrogen`, the default
+before 0.6.0, thinks more and came to about half as much again on a long meeting. `--pro`
+uses `gemini-4-carbon`, which marked the
 most laughs and notes in our tests, at about twice the time and 2.4× the price (Google retired
 `gemini-4-argon`, the `--pro` before 0.6.0, on 15 December 2026). `--model gemini-3.8-flash`
 costs about a third as much (until 1 January 2027) but dropped more speech on hard audio.
@@ -285,7 +287,7 @@ offmute-v2 <inputs...> [options]  # transcribe files, or every recording in a fo
 | `--instructions <text>`                 | –                     | guide the ear: _"the host is Alice; spell it Xiao, not Shao"_                    |
 | `--speakers <names>`                    | –                     | who was in the room (helps naming; comma-separated)                              |
 | `--no-interactive`                      | asks in a terminal    | don't ask who the voices offmute couldn't name are                               |
-| `--model <name>`                        | `gemini-4-hydrogen`   | any Gemini model id · `gemini-3.8-flash` ~⅓ the cost                             |
+| `--model <name>`                        | `gemini-helium`       | any Gemini model id · `gemini-3.8-flash` ~⅓ the cost                             |
 | `--pro`                                 | off                   | `gemini-4-carbon`: the most laughs and notes, ~2× the time and ~2.4× the price   |
 | `--no-zero-storage`                     | asks for zero storage | let providers keep requests under their own retention                            |
 | `--language <code>`                     | detected by the ASR   | the recording's language, e.g. `ko`, `ml`, `hi`                                  |
@@ -350,15 +352,16 @@ formatters measure them from the gaps.
   recording's filename and your `--instructions` both feed the namer; `rename` fixes stragglers.
 - **Network blips** → every upload retries with backoff for ~90s; if a run still dies, re-running
   resumes from cache and re-pays nothing that finished.
-- **It costs money** — roughly a dollar an hour of audio on the best models, a third of that on
-  flash. The estimate prints before anything is spent.
+- **It costs money** — under a dollar an hour of audio on the default model, about two with
+  `--pro`. The estimate prints before anything is spent.
 - **A language the ASR mishears** → AssemblyAI now detects each file's language, but if the ASR
   still hears almost nothing, offmute says so and times the lines from the LLM alone;
   `--language ko` (or `ml`, `hi`, …) pins the language.
-- **Notes are the model's ear** — on recorded meetings it marked about two laughs in three on close
-  microphones and half in a loud room, and nearly every laugh it marked was real. Silences are
-  measured, not heard: a gap of 5 s or more in what offmute transcribed, right to about a second,
-  so a short mumble offmute couldn't place in time can sit inside one.
+- **Notes are the model's ear** — on recorded meetings the default marked half to two thirds of
+  the laughs on close microphones and a third in a loud room, and nearly every laugh it marked
+  was real; `--pro` marked nearly nine in ten. Silences are measured, not heard: a gap of 5 s or
+  more in what offmute transcribed, right to about a second, so a short mumble offmute couldn't
+  place in time can sit inside one.
 
 ## Requirements
 
