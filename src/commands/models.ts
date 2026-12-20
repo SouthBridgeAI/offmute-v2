@@ -14,9 +14,11 @@ import {
   reasonerKey,
 } from "../providers/reasoner.js";
 
-// Notes say only what was measured on the owner's meetings (docs/field-report-2, §8) or
-// published by Google. Removed: gemini-3-pro-preview (shut down 9 Mar 2026), gemini-3.5-flash
-// (served by 3.6 Flash since 8 Oct 2026), gemini-2.5-* (served by 3.x models from 1 Dec 2026).
+// Notes say only what was measured on the owner's meetings (docs/field-report-2, §8) and on
+// AMI meeting recordings (Dec 2026), or published by Google. Removed: gemini-3-pro-preview
+// (shut down 9 Mar 2026), gemini-3.5-flash (served by 3.6 Flash since 8 Oct 2026),
+// gemini-2.5-* (served by 3.x models from 1 Dec 2026), gemini-4-argon (served by Carbon from
+// 15 Dec 2026).
 const TRANSCRIBE_PRESETS: { model: string; note: string }[] = [
   {
     model: DEFAULT_TRANSCRIBE_MODEL,
@@ -24,8 +26,9 @@ const TRANSCRIBE_PRESETS: { model: string; note: string }[] = [
   },
   {
     model: PRO_TRANSCRIBE_MODEL,
-    note: "--pro · kept the most (97.3%), slower, ~2× from 1 Dec",
+    note: "--pro · marked the most laughs, ~2× the time, 2.4× the price",
   },
+  { model: "gemini-helium", note: "Hydrogen's successor: as accurate, a fifth faster" },
   { model: "gemini-3.8-flash", note: "about a third of the cost until 1 Jan 2027" },
   {
     model: "gemini-3.1-pro-preview",

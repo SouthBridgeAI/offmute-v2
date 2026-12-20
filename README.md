@@ -227,9 +227,10 @@ An honest tool tells you what it's about to spend:
   cost by model, accumulated in `~/.offmute`
 
 Typical numbers: a 30-minute meeting on the default model, `gemini-4-hydrogen`, runs
-≈ **$0.40–0.80**, thinking tokens included. `--pro` uses `gemini-4-argon`, which kept a little
-more speech in our tests at about 1.7× the time, and costs about twice as much from 1 December 2026. `--model gemini-3.8-flash` costs about a third as much (until 1 January 2027) but dropped
-more speech on hard audio.
+≈ **$0.40–0.80**, thinking tokens included. `--pro` uses `gemini-4-carbon`, which marked the
+most laughs and notes in our tests, at about twice the time and 2.4× the price (Google retired
+`gemini-4-argon`, the `--pro` before 0.6.0, on 15 December 2026). `--model gemini-3.8-flash`
+costs about a third as much (until 1 January 2027) but dropped more speech on hard audio.
 
 ## Zero storage
 
@@ -285,7 +286,7 @@ offmute-v2 <inputs...> [options]  # transcribe files, or every recording in a fo
 | `--speakers <names>`                    | –                     | who was in the room (helps naming; comma-separated)                              |
 | `--no-interactive`                      | asks in a terminal    | don't ask who the voices offmute couldn't name are                               |
 | `--model <name>`                        | `gemini-4-hydrogen`   | any Gemini model id · `gemini-3.8-flash` ~⅓ the cost                             |
-| `--pro`                                 | off                   | `gemini-4-argon`: a little more speech, ~1.7× the time                           |
+| `--pro`                                 | off                   | `gemini-4-carbon`: the most laughs and notes, ~2× the time and ~2.4× the price   |
 | `--no-zero-storage`                     | asks for zero storage | let providers keep requests under their own retention                            |
 | `--language <code>`                     | detected by the ASR   | the recording's language, e.g. `ko`, `ml`, `hi`                                  |
 | `--timestamped <p>`                     | `assemblyai`          | `elevenlabs` (Scribe v2) · `whisper-groq` (free) · `none`                        |

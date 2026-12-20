@@ -519,7 +519,7 @@ function addTranscribeOptions(cmd: Command): Command {
     .addOption(
       new Option(
         "--pro",
-        `transcribe with the pro model, ${PRO_TRANSCRIBE_MODEL}: keeps a little more speech, about 1.7× slower`,
+        `transcribe with the pro model, ${PRO_TRANSCRIBE_MODEL}: marks more laughs and notes, about twice as slow and 2.4× the price`,
       ).conflicts("model"),
     )
     .option("--reasoner <name>", "override text-reasoner model (default deepseek-chat)")

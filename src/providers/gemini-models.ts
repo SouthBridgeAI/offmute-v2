@@ -8,8 +8,9 @@
  * Per-model "thinking" configuration. The control is NOT uniform across the Gemini family,
  * and the wrong/default level makes some models (esp. 3.x **pro**) over-think long audio —
  * e.g. ~7x slower for transcription, which doesn't benefit from heavy reasoning. We tame it:
- *  - gemini-4-*    → `thinkingLevel: LOW`, the lowest Gemini 4 accepts (it rejects MINIMAL and
- *                    cannot turn thinking off; its defaults are MEDIUM, or HIGH on Hydrogen)
+ *  - gemini-4-*,   → `thinkingLevel: LOW`, the lowest Gemini 4 accepts (it rejects MINIMAL and
+ *    gemini-helium   cannot turn thinking off; its defaults are MEDIUM, or HIGH on Hydrogen,
+ *                    Neon and Helium, whose name dropped the version number)
  *  - gemini-2.5-*  → `thinkingBudget` (flash can disable with 0; pro can't fully disable → 128)
  *  - *-latest      → `thinkingLevel: LOW`: the aliases follow Google's newest model, whose
  *                    floor may be LOW (gemini-flash-latest rejected MINIMAL in Nov 2026)
@@ -20,7 +21,8 @@
 export function resolveThinking(model: string): Record<string, unknown> | undefined {
   const m = model.toLowerCase();
   if (m.includes("gemini-2.0")) return undefined;
-  if (m.includes("gemini-4")) return { thinkingLevel: "LOW" };
+  if (m.includes("gemini-4") || m.includes("gemini-helium"))
+    return { thinkingLevel: "LOW" };
   if (m.includes("gemini-2.5")) {
     return { thinkingBudget: m.includes("pro") ? 128 : 0 };
   }

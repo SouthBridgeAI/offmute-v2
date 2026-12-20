@@ -6,6 +6,7 @@ import {
   priceFor,
 } from "../src/core/pricing.js";
 import { usageFromMetadata } from "../src/providers/gemini-usage.js";
+import { DEFAULT_TRANSCRIBE_MODEL, PRO_TRANSCRIBE_MODEL } from "../src/core/models.js";
 
 describe("estimateRunCost", () => {
   it("estimates a 47-minute default run in a sane range", () => {
@@ -62,6 +63,12 @@ describe("priceFor", () => {
     const after = priceFor("gemini-4-argon", new Date("2026-12-01T00:00:00Z"))!;
     expect(after.out).toBe(before.out * 2);
     expect(after.textIn).toBe(before.textIn * 2);
+  });
+
+  it("prices the default and --pro models, so their estimates and receipts are complete", () => {
+    for (const model of [DEFAULT_TRANSCRIBE_MODEL, PRO_TRANSCRIBE_MODEL]) {
+      expect(priceFor(model)).not.toBeNull();
+    }
   });
 });
 

@@ -83,6 +83,11 @@ describe("resolveThinking (per-model thinking config)", () => {
     expect(resolveThinking("gemini-flash-latest")).toEqual({ thinkingLevel: "LOW" });
     expect(resolveThinking("gemini-pro-latest")).toEqual({ thinkingLevel: "LOW" });
   });
+  it("asks Helium, whose name has no version number, for LOW like the Gemini 4 models", () => {
+    // Without this, --model gemini-helium ran at Google's default, HIGH.
+    expect(resolveThinking("gemini-helium")).toEqual({ thinkingLevel: "LOW" });
+    expect(resolveThinking("gemini-4-carbon")).toEqual({ thinkingLevel: "LOW" });
+  });
   it("returns nothing for 2.0 (no thinking control)", () => {
     expect(resolveThinking("gemini-2.0-flash")).toBeUndefined();
   });
