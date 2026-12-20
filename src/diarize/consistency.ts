@@ -27,7 +27,7 @@ export interface ConsistencyResult {
 }
 
 /** A generic LLM label like "Speaker A" / "Unknown" — not safe to merge by. */
-function isGenericLabel(label: string): boolean {
+export function isGenericLabel(label: string): boolean {
   return /^(speaker\s+[a-z0-9]+|voice\s+\S+|unknown|audience(\s+member)?(\s+\d+)?)$/i.test(
     label.trim(),
   );

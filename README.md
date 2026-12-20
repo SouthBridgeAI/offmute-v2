@@ -167,7 +167,7 @@ flowchart LR
   PRE --> ASR["ASR<br/>word-level clock<br/><i>(whole file)</i>"]
   LLM --> AL["alignment<br/>one edit-distance pass"]
   ASR --> AL
-  AL --> POST["gap-fill · mixed-voice splits<br/>speaker resolution"]
+  AL --> POST["gap-fill · merged and mixed voices split<br/>speaker resolution"]
   POST --> ID["name verification<br/><i>(two models + evidence checks)</i>"]
   ID --> OUT["md · srt · html · txt · json"]
 ```
@@ -185,6 +185,10 @@ the seams that actually determine day-to-day quality:
   naive fixes merge them back by label — and fuse two _real people_ when the LLM mislabels.
   offmute-v2 checks the turn-taking pattern: clusters that alternate like a conversation are
   different humans, whatever the labels say.
+- **Two people heard as one voice get split back.** The opposite failure: a diarizer that hears
+  two similar voices as one cluster puts both on one speaker. When the LLM's labels inside one
+  ASR voice keep handing the turn back and forth, the voice is split into its people, and the
+  parts are joined across chunks by the minute neighbouring chunks both transcribe.
 - **Mega-segments get split at voice boundaries.** When the LLM folds someone's interjection
   into another speaker's turn, word-level timing exposes the foreign voice and the segment is
   split at the exact word.
@@ -348,6 +352,10 @@ formatters measure them from the gaps.
 - **Two similar voices, nobody says a name** → you get correct turn-taking with `Speaker A/B`
   labels, not a confident wrong guess. That's by design; in a terminal offmute asks you who they
   are, and `rename` or `--speakers` closes the gap anywhere else.
+- **Two people the timing ASR hears as one voice** → split back when the LLM's labels inside that
+  voice take turns. On AMI meetings with two voices merged on purpose, that undid about 95% of
+  the who-said-what errors. Someone who says only a few words inside another person's voice
+  (under about 15) stays with them.
 - **Heard names get spelled by ear** — "Hanjun" may render as "Hanjin" between runs. The
   recording's filename and your `--instructions` both feed the namer; `rename` fixes stragglers.
 - **Network blips** → every upload retries with backoff for ~90s; if a run still dies, re-running
